@@ -12,8 +12,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Building from source now requires Go 1.27 or newer.
-- Updated the GTK4 bindings to gotk4 v0.4.1, which reworks GObject reference
-  tracking and finalizer cleanup upstream.
 - IPv6 addresses are no longer accepted as the gateway host. openfortivpn
   cannot connect to one, so such a profile always failed. Use a hostname or
   an IPv4 address instead.
