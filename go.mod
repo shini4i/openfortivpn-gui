@@ -2,7 +2,7 @@ module github.com/shini4i/openfortivpn-gui
 
 go 1.27
 
-toolchain go1.27.1
+toolchain go1.27.5
 
 require (
 	fyne.io/systray v1.12.2

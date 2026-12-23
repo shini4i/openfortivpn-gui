@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Release binaries are now built with Go 1.27.5, which fixes excessive memory
+  use when decoding JSON (GO-2026-7038).
+
 ## [0.5.0] - 2026-12-01
 
 ### Changed
