@@ -68,11 +68,8 @@ jobs:
       - name: Run golangci-lint
         run: nix develop --command golangci-lint run
 
-      # internal/reconnect imports math/rand/v2, whose Go 1.27 source uses a
-      # generic method that gosec's Go 1.26 type checker rejects. Drop the
-      # exclusion once nixpkgs builds gosec against Go 1.27.
       - name: Run Gosec Security Scanner
-        run: nix develop --command gosec -exclude-dir=internal/reconnect ./...
+        run: nix develop --command gosec ./...
 
       - name: Run govulncheck
         run: nix develop --command govulncheck ./...
