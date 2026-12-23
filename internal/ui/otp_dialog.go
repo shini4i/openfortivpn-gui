@@ -7,10 +7,11 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
-// otpPattern matches valid OTP codes: 4-16 alphanumeric characters.
-// Most authenticators produce 6-digit codes, but FortiToken hardware and SMS
-// tokens can be longer and alphanumeric.
-var otpPattern = regexp.MustCompile(`^[A-Za-z0-9]{4,16}$`)
+// otpPattern matches valid OTP codes: 4-64 alphanumeric characters.
+// Most authenticators produce 6-digit codes, but FortiToken hardware, SMS tokens
+// and YubiKeys can be longer and alphanumeric. openfortivpn holds at most 64
+// characters (OTP_SIZE).
+var otpPattern = regexp.MustCompile(`^[A-Za-z0-9]{4,64}$`)
 
 // OTPDialogResult represents the result of the OTP dialog.
 type OTPDialogResult struct {
@@ -33,7 +34,7 @@ type OTPDialog struct {
 }
 
 // isValidOTP checks if the given string is a valid OTP code.
-// Valid OTPs are 4-16 alphanumeric characters.
+// Valid OTPs are 4-64 alphanumeric characters.
 func isValidOTP(otp string) bool {
 	return otpPattern.MatchString(otp)
 }
@@ -55,6 +56,8 @@ func (od *OTPDialog) setupDialog() {
 	od.otpEntry.SetTitle("One-Time Password")
 	// Free-form input: tokens may be alphanumeric, not just digits.
 	od.otpEntry.SetInputPurpose(gtk.InputPurposeFreeForm)
+	// Enter activates Submit; YubiKeys send it after typing the token.
+	od.otpEntry.SetActivatesDefault(true)
 
 	// Wrap in preferences group for proper styling
 	group := adw.NewPreferencesGroup()
@@ -81,8 +84,7 @@ func (od *OTPDialog) setupDialog() {
 	// above), so the handler never vetoes: it always produces a result, which
 	// guarantees the caller's callback runs and the dialog never dead-ends.
 	od.dialog.ConnectResponse(func(response string) {
-		// Guard against double invocation (e.g. the close-response emitted after
-		// the Enter path in ConnectApply already delivered a result).
+		// Deliver at most one result per presentation.
 		if od.resultSent {
 			return
 		}
@@ -93,36 +95,8 @@ func (od *OTPDialog) setupDialog() {
 		}
 	})
 
-	// Enable submit on Enter key
-	od.otpEntry.ConnectApply(func() {
-		// Guard against double invocation
-		if od.resultSent {
-			return
-		}
-
-		otp := od.otpEntry.Text()
-		// Validate OTP format (4-16 alphanumeric characters)
-		if !isValidOTP(otp) {
-			// Show error styling and keep dialog open
-			od.otpEntry.AddCSSClass("error")
-			od.dialog.SetBody("Invalid OTP. Please enter 4-16 letters or digits.")
-			return
-		}
-
-		od.resultSent = true
-		// Deliver the result directly, then close. Close() emits the
-		// close-response, but the resultSent guard makes the resulting
-		// ConnectResponse call a no-op.
-		if od.onResult != nil {
-			od.onResult(otpResultFor("submit", otp))
-		}
-		od.dialog.Close()
-	})
-
-	// Clear error styling when user starts typing and gate Submit on validity.
+	// Gate Submit on validity as the user types.
 	od.otpEntry.ConnectChanged(func() {
-		od.otpEntry.RemoveCSSClass("error")
-		od.dialog.SetBody("Enter the one-time password from your authenticator app.")
 		od.dialog.SetResponseEnabled("submit", isValidOTP(od.otpEntry.Text()))
 	})
 }
@@ -143,8 +117,6 @@ func (od *OTPDialog) Present(parent gtk.Widgetter) {
 	// Reset state for reuse. The entry is empty, which is not a valid OTP, so
 	// Submit starts disabled and is enabled once valid input is typed.
 	od.otpEntry.SetText("")
-	od.otpEntry.RemoveCSSClass("error")
-	od.dialog.SetBody("Enter the one-time password from your authenticator app.")
 	od.dialog.SetResponseEnabled("submit", false)
 	od.resultSent = false
 	od.dialog.Present(parent)
