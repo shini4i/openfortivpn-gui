@@ -49,7 +49,7 @@ func NewOTPDialog() *OTPDialog {
 // setupDialog creates the OTP dialog UI.
 func (od *OTPDialog) setupDialog() {
 	od.dialog = adw.NewAlertDialog("Two-Factor Authentication", "")
-	od.dialog.SetBody("Enter the one-time password from your authenticator app.")
+	od.dialog.SetBody("Enter the one-time password sent to you or shown in your authenticator app.")
 
 	// Create OTP entry
 	od.otpEntry = adw.NewEntryRow()
@@ -120,6 +120,11 @@ func (od *OTPDialog) Present(parent gtk.Widgetter) {
 	od.dialog.SetResponseEnabled("submit", false)
 	od.resultSent = false
 	od.dialog.Present(parent)
+}
+
+// Close dismisses the dialog.
+func (od *OTPDialog) Close() {
+	od.dialog.ForceClose()
 }
 
 // OnResult registers a callback for when the dialog is closed.

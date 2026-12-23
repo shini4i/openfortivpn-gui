@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -613,6 +614,27 @@ func (c *Controller) setupCredentialInput(p *profile.Profile, opts *ConnectOptio
 // caps tokens at 64 KiB; a single longer line would error the scanner and
 // silently kill output processing for the rest of the connection, so the cap
 // is raised explicitly.
+// SubmitOTP answers the 2FA prompt of the connection attempt in progress. Like
+// the password, the token is written to stdin and never passed as an argument.
+func (c *Controller) SubmitOTP(otp string) error {
+	if otp == "" || strings.ContainsAny(otp, "\r\n") {
+		return errors.New("invalid one-time password")
+	}
+
+	c.mu.RLock()
+	stdin, state := c.stdin, c.state
+	c.mu.RUnlock()
+
+	if stdin == nil || !state.IsTransitioning() {
+		return fmt.Errorf("no connection is waiting for a one-time password (state %s)", state)
+	}
+
+	if _, err := io.WriteString(stdin, otp+"\n"); err != nil {
+		return fmt.Errorf("failed to send one-time password: %w", err)
+	}
+	return nil
+}
+
 const (
 	outputScannerInitialSize = 64 * 1024
 	outputScannerMaxLineSize = 1024 * 1024
@@ -649,6 +671,7 @@ func (c *Controller) setupOutputProcessing(attempt uint64, process Process) *syn
 func (c *Controller) scanOutput(ctx context.Context, attempt uint64, streamName string, r io.Reader) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, outputScannerInitialSize), outputScannerMaxLineSize)
+	scanner.Split(scanLinesAndPrompts)
 
 	for scanner.Scan() {
 		// Check if context was cancelled before processing output

@@ -439,6 +439,7 @@ func (c *mockController) connectCallCount() int {
 	defer c.mu.Unlock()
 	return c.connectCalls
 }
+func (c *mockController) SubmitOTP(string) error             { return nil }
 func (c *mockController) Disconnect(_ context.Context) error { return nil }
 func (c *mockController) OnStateChange(cb func(old, new vpn.ConnectionState)) {
 	c.onStateChange = cb

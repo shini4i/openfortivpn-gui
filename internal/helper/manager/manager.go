@@ -93,6 +93,8 @@ func (m *Manager) HandleRequest(req *protocol.Request, clientID string) *protoco
 	switch req.Command {
 	case protocol.CommandConnect:
 		return m.handleConnect(req, clientID)
+	case protocol.CommandSubmitOTP:
+		return m.handleSubmitOTP(req, clientID)
 	case protocol.CommandDisconnect:
 		return m.handleDisconnect(req)
 	case protocol.CommandStatus:
@@ -173,6 +175,35 @@ func (m *Manager) handleConnect(req *protocol.Request, clientID string) *protoco
 		m.activeClientID = ""
 		m.mu.Unlock()
 		return protocol.NewErrorResponse(req.ID, protocol.ErrCodeConnectionFailed, err.Error())
+	}
+
+	resp, err := protocol.NewSuccessResponse(req.ID, nil)
+	if err != nil {
+		return protocol.NewErrorResponse(req.ID, protocol.ErrCodeInternalError, err.Error())
+	}
+	return resp
+}
+
+// handleSubmitOTP forwards a one-time password to the pending connection. Only
+// the client that started the connection may answer its prompt.
+func (m *Manager) handleSubmitOTP(req *protocol.Request, clientID string) *protocol.Response {
+	var params protocol.SubmitOTPParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		return protocol.NewErrorResponse(req.ID, protocol.ErrCodeInvalidParams,
+			"invalid OTP params")
+	}
+
+	m.mu.RLock()
+	owner := m.activeClientID
+	m.mu.RUnlock()
+
+	if clientID != owner {
+		return protocol.NewErrorResponse(req.ID, protocol.ErrCodeInvalidState,
+			"no pending connection for this client")
+	}
+
+	if err := m.controller.SubmitOTP(params.OTP); err != nil {
+		return protocol.NewErrorResponse(req.ID, protocol.ErrCodeInvalidState, err.Error())
 	}
 
 	resp, err := protocol.NewSuccessResponse(req.ID, nil)

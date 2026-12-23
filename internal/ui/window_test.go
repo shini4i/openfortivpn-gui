@@ -648,13 +648,15 @@ type fakeController struct {
 }
 
 func (f *fakeController) GetState() vpn.ConnectionState { return f.state }
-func (f *fakeController) CanConnect() bool               { return f.state.CanConnect() }
-func (f *fakeController) CanDisconnect() bool            { return f.state.CanDisconnect() }
+func (f *fakeController) CanConnect() bool              { return f.state.CanConnect() }
+func (f *fakeController) CanDisconnect() bool           { return f.state.CanDisconnect() }
 
 func (f *fakeController) Connect(context.Context, *profile.Profile, *vpn.ConnectOptions) error {
 	f.connects++
 	return f.connectErr
 }
+
+func (f *fakeController) SubmitOTP(string) error { return nil }
 
 func (f *fakeController) Disconnect(context.Context) error {
 	f.disconnects++
