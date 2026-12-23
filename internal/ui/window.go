@@ -68,7 +68,11 @@ type MainWindow struct {
 	// profile the tray and notifications name.
 	connectingProfile *profile.Profile
 	// otpDialog is the open 2FA prompt, nil when none is showing.
-	otpDialog *OTPDialog
+	otpDialog otpPrompt
+	// otpSeq tells the open prompt from earlier ones.
+	otpSeq int
+	// presentOTP opens the prompt. It is a field so tests can run without GTK.
+	presentOTP func(onResult func(OTPDialogResult)) otpPrompt
 	// otpRequested records that the current attempt asked for a token, so a
 	// rejection cannot be blamed on the saved password.
 	otpRequested bool
@@ -109,6 +113,7 @@ func NewMainWindow(app *adw.Application, deps *MainWindowDeps) *MainWindow {
 		scheduleOnMain: func(fn func()) { glib.IdleAdd(fn) },
 	}
 	w.presentError = w.showErrorDialog
+	w.presentOTP = w.showOTPPrompt
 	w.presentToast = w.showToast
 	w.showSavedProfile = w.refreshProfileList
 
@@ -870,12 +875,12 @@ func (w *MainWindow) promptOTP() {
 		return
 	}
 	w.otpRequested = true
-	w.ensureWindowVisible()
+	w.otpSeq++
+	seq := w.otpSeq
 
-	dialog := NewOTPDialog()
-	dialog.OnResult(func(result OTPDialogResult) {
-		// A dialog dismissed by closeOTPDialog belongs to a finished attempt.
-		if w.otpDialog != dialog {
+	w.otpDialog = w.presentOTP(func(result OTPDialogResult) {
+		// A prompt dismissed by closeOTPDialog belongs to a finished attempt.
+		if w.otpDialog == nil || seq != w.otpSeq {
 			return
 		}
 		w.otpDialog = nil
@@ -889,8 +894,27 @@ func (w *MainWindow) promptOTP() {
 			w.disconnect()
 		}
 	})
-	w.otpDialog = dialog
+}
+
+// otpPrompt is an open one-time password prompt.
+type otpPrompt interface{ Close() }
+
+// showOTPPrompt presents the dialog on a visible window.
+func (w *MainWindow) showOTPPrompt(onResult func(OTPDialogResult)) otpPrompt {
+	w.ensureWindowVisible()
+
+	dialog := NewOTPDialog()
+	dialog.OnResult(onResult)
 	dialog.Present(w.window)
+	return dialog
+}
+
+// trackAttempt records whose credentials a new attempt uses and forgets what
+// the previous one asked for. Every path that starts a connection calls it.
+func (w *MainWindow) trackAttempt(p *profile.Profile) {
+	w.closeOTPDialog()
+	w.otpRequested = false
+	w.connectingProfile = p
 }
 
 // closeOTPDialog dismisses a prompt whose connection attempt is over.
@@ -906,9 +930,7 @@ func (w *MainWindow) closeOTPDialog() {
 // doConnect performs the actual VPN connection.
 func (w *MainWindow) doConnect(p *profile.Profile, opts *vpn.ConnectOptions) {
 	// Remember whose credentials are in play so a rejection can invalidate them.
-	w.connectingProfile = p
-	w.otpRequested = false
-	w.closeOTPDialog()
+	w.trackAttempt(p)
 
 	// Clear previous logs
 	w.logDialog.Clear()

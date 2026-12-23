@@ -193,11 +193,13 @@ func (m *Manager) handleSubmitOTP(req *protocol.Request, clientID string) *proto
 			"invalid OTP params")
 	}
 
+	// Held until the token is written: handleConnect needs the write lock to
+	// hand the controller to another client, so the token cannot reach a login
+	// other than the one whose ownership was just checked.
 	m.mu.RLock()
-	owner := m.activeClientID
-	m.mu.RUnlock()
+	defer m.mu.RUnlock()
 
-	if clientID != owner {
+	if clientID != m.activeClientID {
 		return protocol.NewErrorResponse(req.ID, protocol.ErrCodeInvalidState,
 			"no pending connection for this client")
 	}

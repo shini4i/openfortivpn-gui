@@ -542,7 +542,7 @@ func (a *App) ensureWindow() {
 			// the controller directly, so without it a password rejected on an
 			// automatic attempt could not be invalidated.
 			if a.window != nil {
-				a.window.connectingProfile = p
+				a.window.trackAttempt(p)
 			}
 			opts := &vpn.ConnectOptions{Password: password}
 			err := a.vpnController.Connect(ctx, p, opts)
