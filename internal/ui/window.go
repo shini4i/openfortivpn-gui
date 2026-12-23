@@ -872,8 +872,7 @@ func (w *MainWindow) promptOTP() {
 	w.otpRequested = true
 	w.ensureWindowVisible()
 
-	var dialog *OTPDialog
-	dialog = NewOTPDialog()
+	dialog := NewOTPDialog()
 	dialog.OnResult(func(result OTPDialogResult) {
 		// A dialog dismissed by closeOTPDialog belongs to a finished attempt.
 		if w.otpDialog != dialog {
