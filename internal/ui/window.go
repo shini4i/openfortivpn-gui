@@ -111,6 +111,7 @@ func NewMainWindow(app *adw.Application, deps *MainWindowDeps) *MainWindow {
 	w.setupLayout()
 	w.setupCallbacks()
 	w.loadProfiles()
+	w.showInitialState()
 
 	return w
 }
@@ -1076,6 +1077,24 @@ func (w *MainWindow) handleReconnectGaveUp(err error) {
 func (w *MainWindow) reconnectGaveUp(err error) {
 	w.showActualState()
 	w.showError("Reconnect Failed", err.Error())
+}
+
+// showInitialState adopts a tunnel that was already up when the window was
+// created: the helper daemon outlives the GUI, and no state change announces a
+// connection that does not change.
+func (w *MainWindow) showInitialState() {
+	w.showActualState()
+
+	if w.deps.VPNController.GetState() != vpn.StateConnected {
+		return
+	}
+	if ip := w.deps.VPNController.GetAssignedIP(); ip != "" && w.statusDisplay != nil {
+		w.statusDisplay.SetAssignedIP(ip)
+	}
+	if w.statsDisplay != nil {
+		w.statsDisplay.SetVisible(true)
+		w.startStatsCollector()
+	}
 }
 
 // showActualState shows the controller's own state in the status display, the
