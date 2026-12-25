@@ -61,6 +61,8 @@ type Controller struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	stdin   io.WriteCloser
+	// otpPending is set by a 2FA prompt and consumed by the one answer to it.
+	otpPending bool
 
 	// Callbacks
 	onStateChange func(old, new ConnectionState)
@@ -338,6 +340,13 @@ func (c *Controller) processOutput(attempt uint64, line string) {
 		return
 	}
 
+	// Set before the event goes out, so the answer to it is accepted.
+	if event.Type == EventOTPRequired {
+		c.mu.Lock()
+		c.otpPending = true
+		c.mu.Unlock()
+	}
+
 	// Emit parsed event
 	c.emitEvent(event)
 
@@ -548,6 +557,7 @@ func (c *Controller) startProcess(ctx context.Context, p *profile.Profile, opts 
 	c.mu.Lock()
 	c.process = process
 	c.stdin = process.Stdin()
+	c.otpPending = false
 	c.mu.Unlock()
 
 	// Start the process
@@ -617,15 +627,18 @@ func (c *Controller) setupCredentialInput(p *profile.Profile, opts *ConnectOptio
 // SubmitOTP answers the 2FA prompt of the connection attempt in progress. Like
 // the password, the token is written to stdin and never passed as an argument.
 func (c *Controller) SubmitOTP(otp string) error {
-	if otp == "" || strings.ContainsAny(otp, "\r\n") {
+	if otp == "" || len(otp) > maxOTPLength || strings.ContainsAny(otp, "\r\n") {
 		return errors.New("invalid one-time password")
 	}
 
-	c.mu.RLock()
-	stdin, state := c.stdin, c.state
-	c.mu.RUnlock()
+	// One short write per prompt cannot fill the pipe, so it never blocks the
+	// caller on a process that stopped reading.
+	c.mu.Lock()
+	stdin, state, pending := c.stdin, c.state, c.otpPending
+	c.otpPending = false
+	c.mu.Unlock()
 
-	if stdin == nil || !state.IsTransitioning() {
+	if !pending || stdin == nil || !state.IsTransitioning() {
 		return fmt.Errorf("no connection is waiting for a one-time password (state %s)", state)
 	}
 
@@ -634,6 +647,9 @@ func (c *Controller) SubmitOTP(otp string) error {
 	}
 	return nil
 }
+
+// maxOTPLength is well above any token; a YubiKey one is 44 characters.
+const maxOTPLength = 256
 
 const (
 	outputScannerInitialSize = 64 * 1024

@@ -169,12 +169,16 @@ func ParseLine(line string) *OutputEvent {
 	return nil
 }
 
+// promptTailSize bounds how much of an unterminated line is searched for a
+// prompt, so output arriving in small pieces is not rescanned in full.
+const promptTailSize = 256
+
 // scanLinesAndPrompts splits like bufio.ScanLines, but also returns an
 // unterminated 2FA prompt, which would otherwise only arrive after the token it
 // is asking for had already been entered.
 func scanLinesAndPrompts(data []byte, atEOF bool) (int, []byte, error) {
 	advance, token, err := bufio.ScanLines(data, atEOF)
-	if advance == 0 && token == nil && err == nil && otpPattern.Match(data) {
+	if advance == 0 && token == nil && err == nil && otpPattern.Match(data[max(0, len(data)-promptTailSize):]) {
 		return len(data), data, nil
 	}
 	return advance, token, err

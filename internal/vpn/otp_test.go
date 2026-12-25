@@ -82,11 +82,23 @@ exec sleep 30
 	case <-time.After(5 * time.Second):
 		t.Fatal("no OTP prompt event")
 	}
+	assert.Error(t, c.SubmitOTP(strings.Repeat("1", maxOTPLength+1)))
 	require.NoError(t, c.SubmitOTP("123456"))
+	assert.Error(t, c.SubmitOTP("123456"), "one answer per prompt")
 
 	select {
 	case <-connected:
 	case <-time.After(5 * time.Second):
 		t.Fatal("tunnel did not come up")
 	}
+}
+
+func TestScanLinesAndPrompts_LongUnterminatedLine(t *testing.T) {
+	data := []byte(strings.Repeat("x", 4*promptTailSize) + " Two-factor authentication token: ")
+
+	advance, token, err := scanLinesAndPrompts(data, false)
+
+	require.NoError(t, err)
+	assert.Equal(t, len(data), advance)
+	assert.Equal(t, data, token)
 }
