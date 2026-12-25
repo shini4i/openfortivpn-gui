@@ -1,6 +1,7 @@
 package vpn
 
 import (
+	"bufio"
 	"regexp"
 	"strings"
 )
@@ -71,8 +72,9 @@ var (
 	// Matches: Connecting to gateway...
 	connectingPattern = regexp.MustCompile(`Connecting to gateway`)
 
-	// Matches OTP/2FA prompts
-	otpPattern = regexp.MustCompile(`(?i)(two-factor|otp|token:)`)
+	// Matches OTP/2FA prompts. Anchored at the end of the text because
+	// openfortivpn prints the prompt without a newline and then waits for input.
+	otpPattern = regexp.MustCompile(`(?i)(two-factor authentication token|one-time password|\botp|please [^:]*\b(code|token|passcode)\b[^:]*):\s*$`)
 
 	// Matches password prompts
 	passwordPattern = regexp.MustCompile(`(?i)(password:)`)
@@ -165,4 +167,19 @@ func ParseLine(line string) *OutputEvent {
 
 	// Unrecognized line
 	return nil
+}
+
+// promptTailSize bounds how much of an unterminated line is searched for a
+// prompt, so output arriving in small pieces is not rescanned in full.
+const promptTailSize = 256
+
+// scanLinesAndPrompts splits like bufio.ScanLines, but also returns an
+// unterminated 2FA prompt, which would otherwise only arrive after the token it
+// is asking for had already been entered.
+func scanLinesAndPrompts(data []byte, atEOF bool) (int, []byte, error) {
+	advance, token, err := bufio.ScanLines(data, atEOF)
+	if advance == 0 && token == nil && err == nil && otpPattern.Match(data[max(0, len(data)-promptTailSize):]) {
+		return len(data), data, nil
+	}
+	return advance, token, err
 }

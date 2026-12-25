@@ -18,6 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release binaries are now built with Go 1.27.5, which fixes excessive memory
   use when decoding JSON (GO-2026-7038).
 
+### Fixed
+
+- The one-time password is now requested after the gateway has accepted the
+  password, instead of before connecting. Gateways that deliver the code by
+  email or SMS could not be used, because no code is sent until the connection
+  has started. Password profiles without the 2FA option also get the prompt
+  instead of hanging. The helper daemon must be updated along with the
+  application.
+
 ## [0.5.0] - 2026-12-01
 
 ### Changed

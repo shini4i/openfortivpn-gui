@@ -67,6 +67,15 @@ type MainWindow struct {
 	// credentials, since error events carry no profile of their own, and which
 	// profile the tray and notifications name.
 	connectingProfile *profile.Profile
+	// otpDialog is the open 2FA prompt, nil when none is showing.
+	otpDialog otpPrompt
+	// otpSeq tells the open prompt from earlier ones.
+	otpSeq int
+	// presentOTP opens the prompt. It is a field so tests can run without GTK.
+	presentOTP func(onResult func(OTPDialogResult)) otpPrompt
+	// otpRequested records that the current attempt asked for a token, so a
+	// rejection cannot be blamed on the saved password.
+	otpRequested bool
 
 	// connection counts the connections started from this window. Callbacks
 	// arrive on a background goroutine and run later on the main thread, so
@@ -104,6 +113,7 @@ func NewMainWindow(app *adw.Application, deps *MainWindowDeps) *MainWindow {
 		scheduleOnMain: func(fn func()) { glib.IdleAdd(fn) },
 	}
 	w.presentError = w.showErrorDialog
+	w.presentOTP = w.showOTPPrompt
 	w.presentToast = w.showToast
 	w.showSavedProfile = w.refreshProfileList
 
@@ -438,6 +448,7 @@ func (w *MainWindow) activeProfileName() string {
 func (w *MainWindow) releaseConnectingProfile(newState vpn.ConnectionState) {
 	if newState == vpn.StateDisconnected || newState == vpn.StateFailed {
 		w.connectingProfile = nil
+		w.closeOTPDialog()
 	}
 }
 
@@ -456,7 +467,7 @@ func (w *MainWindow) discardRejectedPassword(err error) {
 	// Only when the password is the sole credential. A rejected one-time
 	// password yields the same gateway error, so acting on it for OTP profiles
 	// would delete the still-valid account password on every expired token.
-	if w.connectingProfile.AuthMethod != profile.AuthMethodPassword {
+	if w.otpRequested || w.connectingProfile.AuthMethod != profile.AuthMethodPassword {
 		return
 	}
 
@@ -555,6 +566,8 @@ func (w *MainWindow) handleEvent(event *vpn.OutputEvent) {
 			if ip := event.GetData("ip"); ip != "" {
 				w.statusDisplay.SetAssignedIP(ip)
 			}
+		case vpn.EventOTPRequired:
+			w.promptOTP()
 		case vpn.EventAuthenticate:
 			// Open browser for SAML/web authentication
 			if url := event.GetData("url"); url != "" {
@@ -792,12 +805,6 @@ func (w *MainWindow) connect() {
 		return
 	}
 
-	// OTP authentication requires an additional one-time password
-	if currentProfile.AuthMethod == profile.AuthMethodOTP {
-		w.showOTPDialog(currentProfile, password)
-		return
-	}
-
 	w.doConnect(currentProfile, &vpn.ConnectOptions{Password: password})
 }
 
@@ -854,36 +861,76 @@ func (w *MainWindow) showPasswordDialog(p *profile.Profile) {
 			slog.Warn("Failed to save password to keyring", "error", err, "profile_id", p.ID)
 		}
 
-		// OTP authentication requires an additional one-time password
-		if p.AuthMethod == profile.AuthMethodOTP {
-			w.showOTPDialog(p, password)
-			return
-		}
-
 		w.doConnect(p, &vpn.ConnectOptions{Password: password})
 	})
 
 	dialog.Present(w.window)
 }
 
-// showOTPDialog shows a dialog to enter the one-time password for 2FA.
-func (w *MainWindow) showOTPDialog(p *profile.Profile, password string) {
-	w.ensureWindowVisible()
+// promptOTP asks for the one-time password once the gateway requests it. Only
+// then has the password been accepted, which is what makes a gateway send a
+// code by email or SMS.
+func (w *MainWindow) promptOTP() {
+	if w.connectingProfile == nil || w.otpDialog != nil {
+		return
+	}
+	w.otpRequested = true
+	w.otpSeq++
+	seq := w.otpSeq
 
-	ShowOTPDialog(w.window, func(otp string, cancelled bool) {
-		if !cancelled && otp != "" {
-			w.doConnect(p, &vpn.ConnectOptions{
-				Password: password,
-				OTP:      otp,
-			})
+	w.otpDialog = w.presentOTP(func(result OTPDialogResult) {
+		// A prompt dismissed by closeOTPDialog belongs to a finished attempt.
+		if w.otpDialog == nil || seq != w.otpSeq {
+			return
+		}
+		w.otpDialog = nil
+
+		if result.Cancelled {
+			w.disconnect()
+			return
+		}
+		if err := w.deps.VPNController.SubmitOTP(result.OTP); err != nil {
+			w.showError("Connection Error", err.Error())
+			w.disconnect()
 		}
 	})
+}
+
+// otpPrompt is an open one-time password prompt.
+type otpPrompt interface{ Close() }
+
+// showOTPPrompt presents the dialog on a visible window.
+func (w *MainWindow) showOTPPrompt(onResult func(OTPDialogResult)) otpPrompt {
+	w.ensureWindowVisible()
+
+	dialog := NewOTPDialog()
+	dialog.OnResult(onResult)
+	dialog.Present(w.window)
+	return dialog
+}
+
+// trackAttempt records whose credentials a new attempt uses and forgets what
+// the previous one asked for. Every path that starts a connection calls it.
+func (w *MainWindow) trackAttempt(p *profile.Profile) {
+	w.closeOTPDialog()
+	w.otpRequested = false
+	w.connectingProfile = p
+}
+
+// closeOTPDialog dismisses a prompt whose connection attempt is over.
+func (w *MainWindow) closeOTPDialog() {
+	if w.otpDialog == nil {
+		return
+	}
+	dialog := w.otpDialog
+	w.otpDialog = nil
+	dialog.Close()
 }
 
 // doConnect performs the actual VPN connection.
 func (w *MainWindow) doConnect(p *profile.Profile, opts *vpn.ConnectOptions) {
 	// Remember whose credentials are in play so a rejection can invalidate them.
-	w.connectingProfile = p
+	w.trackAttempt(p)
 
 	// Clear previous logs
 	w.logDialog.Clear()

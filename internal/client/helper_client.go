@@ -216,6 +216,15 @@ func (c *HelperClient) Disconnect(ctx context.Context) error {
 	return err
 }
 
+// SubmitOTP sends the one-time password the pending connection asked for.
+func (c *HelperClient) SubmitOTP(otp string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), DefaultTimeout)
+	defer cancel()
+
+	_, err := c.sendRequest(ctx, protocol.CommandSubmitOTP, protocol.SubmitOTPParams{OTP: otp})
+	return err
+}
+
 // OnStateChange registers a callback for state changes.
 func (c *HelperClient) OnStateChange(callback func(old, new vpn.ConnectionState)) {
 	c.mu.Lock()
