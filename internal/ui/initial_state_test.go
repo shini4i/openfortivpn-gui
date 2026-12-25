@@ -24,3 +24,14 @@ func TestShowInitialState_TrayShowsExistingTunnel(t *testing.T) {
 		assert.Equal(t, state, trayState(w.deps.Tray))
 	}
 }
+
+func TestTrayOnReady_ShowsStateSetBeforeTheMenuExisted(t *testing.T) {
+	tray := NewTrayIcon()
+	defer close(tray.done)
+	tray.SetState(vpn.StateConnected)
+
+	tray.onReady()
+
+	_, _, menu := tray.snapshot()
+	assert.Contains(t, menu.status.String(), "Status: Connected")
+}

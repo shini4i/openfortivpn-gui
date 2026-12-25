@@ -235,6 +235,10 @@ func (t *TrayIcon) onReady() {
 		show: show, quit: quit,
 	})
 
+	// A state set before the menu existed was stored but not shown.
+	t.updateIcon()
+	t.updateMenu()
+
 	// Handle menu clicks in a goroutine
 	go t.handleMenuClicks()
 
