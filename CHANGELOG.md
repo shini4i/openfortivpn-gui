@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Opening the application while the helper daemon already has a tunnel up now
+  shows it as connected, instead of offering to connect.
 - One-time passwords of up to 64 characters are now accepted, so YubiKey
   tokens work. The limit used to be 16 characters.
 - Pressing Enter in the one-time password dialog now submits it.

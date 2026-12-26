@@ -51,6 +51,10 @@ type trayMenu struct {
 type TrayIcon struct {
 	mu sync.RWMutex
 
+	// renderMu makes redraws run one at a time, so a slow one cannot overwrite a
+	// newer state with the one it read earlier. Taken before mu, never after.
+	renderMu sync.Mutex
+
 	// State
 	state       vpn.ConnectionState
 	profileName string
@@ -235,6 +239,10 @@ func (t *TrayIcon) onReady() {
 		show: show, quit: quit,
 	})
 
+	// A state set before the menu existed was stored but not shown.
+	t.updateIcon()
+	t.updateMenu()
+
 	// Handle menu clicks in a goroutine
 	go t.handleMenuClicks()
 
@@ -311,6 +319,9 @@ func (t *TrayIcon) handleMenuClicks() {
 
 // updateIcon updates the tray icon based on current state.
 func (t *TrayIcon) updateIcon() {
+	t.renderMu.Lock()
+	defer t.renderMu.Unlock()
+
 	state, profileName, menu := t.snapshot()
 	if menu.status == nil {
 		return // Not initialized yet
@@ -340,6 +351,9 @@ func (t *TrayIcon) updateIcon() {
 
 // updateMenu updates the menu items based on current state.
 func (t *TrayIcon) updateMenu() {
+	t.renderMu.Lock()
+	defer t.renderMu.Unlock()
+
 	state, profileName, menu := t.snapshot()
 	if menu.status == nil {
 		return // Not initialized yet
