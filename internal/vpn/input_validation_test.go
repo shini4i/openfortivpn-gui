@@ -28,9 +28,9 @@ func TestValidOTP(t *testing.T) {
 		{"16-character token", strings.Repeat("a1", 8), true},
 		{"24-character YubiKey token", "uknd12345678910111213145", true},
 		{"44-character YubiKey token", strings.Repeat("cbdefghijkln", 3) + "rtuvcbde", true},
-		{"openfortivpn maximum length", strings.Repeat("1", 64), true},
+		{"longest openfortivpn reads with its newline", strings.Repeat("1", 63), true},
 		{"too short", "123", false},
-		{"too long", strings.Repeat("1", 65), false},
+		{"too long", strings.Repeat("1", 64), false},
 		{"empty", "", false},
 		{"contains space", "123 456", false},
 		{"contains newline", "123\n456", false},
@@ -65,7 +65,7 @@ func TestConnect_RejectsMalformedCredentials(t *testing.T) {
 		{"password with NUL", ConnectOptions{Password: "sec\x00ret"}},
 		{"password too long", ConnectOptions{Password: strings.Repeat("p", maxPasswordLength+1)}},
 		{"malformed OTP", ConnectOptions{Password: "secret", OTP: "12\n34"}},
-		{"OTP too long", ConnectOptions{Password: "secret", OTP: strings.Repeat("1", 65)}},
+		{"OTP too long", ConnectOptions{Password: "secret", OTP: strings.Repeat("1", 64)}},
 	}
 
 	for _, tt := range tests {
@@ -87,9 +87,13 @@ func TestValidPassword(t *testing.T) {
 		valid    bool
 	}{
 		{"ordinary password", "correct horse battery staple!", true},
-		{"longest accepted", strings.Repeat("p", maxPasswordLength), true},
 		{"empty", "", false},
-		{"too long", strings.Repeat("p", maxPasswordLength+1), false},
+		// openfortivpn reads at most PASSWORD_SIZE (256) bytes, the newline included.
+		{"255 bytes", strings.Repeat("p", 255), true},
+		{"256 bytes", strings.Repeat("p", 256), false},
+		{"254 bytes of multibyte characters", strings.Repeat("é", 127), true},
+		{"255 bytes ending in multibyte characters", strings.Repeat("é", 127) + "p", true},
+		{"256 bytes of multibyte characters", strings.Repeat("é", 128), false},
 		{"newline", "sec\nret", false},
 		{"trailing newline", "secret\n", false},
 		{"carriage return", "sec\rret", false},

@@ -81,7 +81,7 @@ exec sleep 30
 	case <-time.After(5 * time.Second):
 		t.Fatal("no OTP prompt event")
 	}
-	for _, bad := range []string{"", "12\n34", "12\r34", "12\x0034", strings.Repeat("1", 65)} {
+	for _, bad := range []string{"", "12\n34", "12\r34", "12\x0034", strings.Repeat("1", 64)} {
 		assert.Error(t, c.SubmitOTP(bad), "%q must be rejected", bad)
 	}
 	require.NoError(t, c.SubmitOTP("123456"))

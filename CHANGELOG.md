@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Opening the application while the helper daemon already has a tunnel up now
   shows it as connected, instead of offering to connect.
-- One-time passwords of up to 64 characters are now accepted, so YubiKey
+- One-time passwords of up to 63 characters are now accepted, so YubiKey
   tokens work. The limit used to be 16 characters.
 - Pressing Enter in the one-time password dialog now submits it.
 - The one-time password is now requested after the gateway has accepted the
@@ -20,8 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   has started. Password profiles without the 2FA option also get the prompt
   instead of hanging.
 - The password dialog no longer accepts a password that openfortivpn cannot
-  read: one with a line break, or one longer than 1024 bytes. Such a password
-  saved earlier opens the dialog again on the next connection.
+  read whole: one with a line break, or one longer than 255 bytes. Such a
+  password saved earlier opens the dialog again on the next connection.
 - Upgrading the package no longer stops and disables the helper daemon. A
   running helper is restarted on the new version instead, which drops an
   active tunnel. Upgrading from 0.5.0 or earlier still disables it one last
