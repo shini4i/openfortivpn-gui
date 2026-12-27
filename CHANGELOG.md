@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   email or SMS could not be used, because no code is sent until the connection
   has started. Password profiles without the 2FA option also get the prompt
   instead of hanging.
+- The password dialog no longer accepts a password that openfortivpn cannot
+  read: one with a line break, or one longer than 1024 bytes. Such a password
+  saved earlier opens the dialog again on the next connection.
 - Upgrading the package no longer stops and disables the helper daemon. A
   running helper is restarted on the new version instead, which drops an
   active tunnel. Upgrading from 0.5.0 or earlier still disables it one last
