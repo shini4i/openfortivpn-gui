@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-27
+
 ### Fixed
 
 - Opening the application while the helper daemon already has a tunnel up now
@@ -222,7 +224,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`NoNewPrivileges`, namespace/syscall/address-family restrictions,
   `MemoryDenyWriteExecute`, and related protections).
 
-[Unreleased]: https://github.com/shini4i/openfortivpn-gui/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/shini4i/openfortivpn-gui/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/shini4i/openfortivpn-gui/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/shini4i/openfortivpn-gui/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/shini4i/openfortivpn-gui/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/shini4i/openfortivpn-gui/compare/v0.4.0...v0.4.1
