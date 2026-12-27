@@ -839,13 +839,13 @@ func (w *MainWindow) showPasswordDialog(p *profile.Profile) {
 	dialog.SetDefaultResponse("connect")
 	dialog.SetCloseResponse("cancel")
 
-	// Connect stays disabled until something is typed. AdwAlertDialog closes on
-	// any activated response, so an empty password cannot be rejected from
-	// inside the handler without silently dismissing the dialog; gating the
-	// response instead also stops Enter from activating it (see otp_dialog.go).
+	// Connect stays disabled until the password is one the controller accepts.
+	// AdwAlertDialog closes on any activated response, so an invalid password
+	// cannot be rejected from inside the handler without silently dismissing
+	// the dialog. Gating the response also stops Enter from activating it.
 	dialog.SetResponseEnabled("connect", false)
 	passwordEntry.ConnectChanged(func() {
-		dialog.SetResponseEnabled("connect", passwordEntry.Text() != "")
+		dialog.SetResponseEnabled("connect", vpn.ValidPassword(passwordEntry.Text()))
 	})
 
 	dialog.ConnectResponse(func(response string) {
@@ -853,7 +853,7 @@ func (w *MainWindow) showPasswordDialog(p *profile.Profile) {
 			return
 		}
 
-		// Only reachable with a non-empty password, per the gating above.
+		// Only reachable with a valid password, per the gating above.
 		password := passwordEntry.Text()
 
 		// Save password to keyring (log errors but don't block connection)
