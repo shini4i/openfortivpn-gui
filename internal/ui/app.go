@@ -516,6 +516,22 @@ func (a *App) ensureTray() bool {
 	return a.tray != nil
 }
 
+// reconnectConnect starts an automatic reconnect attempt. It records the
+// in-flight profile as doConnect does, so a password rejected on an automatic
+// attempt can be invalidated. Runs on the main thread (the reconnect manager
+// schedules it there). Returns the controller's Connect error.
+func (a *App) reconnectConnect(ctx context.Context, p *profile.Profile, password string) error {
+	if a.window != nil {
+		a.window.trackAttempt(p)
+	}
+	err := a.vpnController.Connect(ctx, p, &vpn.ConnectOptions{Password: password})
+	// As in doConnect: a refusal may raise no state change to release it.
+	if err != nil && a.window != nil {
+		a.window.connectingProfile = nil
+	}
+	return err
+}
+
 // ensureWindow creates the main window if it doesn't exist.
 // This enables lazy window creation for tray-only startup.
 // Note: NewMainWindow always returns a valid pointer, but callers check
@@ -537,21 +553,7 @@ func (a *App) ensureWindow() {
 		// Configure reconnect manager
 		reconnectManager.SetPasswordProvider(a.keyringStore)
 		reconnectManager.SetContext(a.ctx)
-		reconnectManager.SetConnectFunc(func(ctx context.Context, p *profile.Profile, password string) error {
-			// Record the in-flight profile as doConnect does. This path calls
-			// the controller directly, so without it a password rejected on an
-			// automatic attempt could not be invalidated.
-			if a.window != nil {
-				a.window.trackAttempt(p)
-			}
-			opts := &vpn.ConnectOptions{Password: password}
-			err := a.vpnController.Connect(ctx, p, opts)
-			// As in doConnect: a refusal may raise no state change to release it.
-			if err != nil && a.window != nil {
-				a.window.connectingProfile = nil
-			}
-			return err
-		})
+		reconnectManager.SetConnectFunc(a.reconnectConnect)
 		reconnectManager.SetCallbacks(reconnect.Callbacks{
 			OnReconnecting: func() {
 				// Callbacks are handled by state change handler in window.go

@@ -39,7 +39,6 @@ func TestScanLinesAndPrompts(t *testing.T) {
 func TestSubmitOTP_NoPendingConnection(t *testing.T) {
 	c := NewController("openfortivpn")
 	assert.Error(t, c.SubmitOTP("123456"))
-	assert.Error(t, c.SubmitOTP("12\n34"))
 }
 
 // The fake behaves like openfortivpn against a gateway that emails the token:
@@ -82,7 +81,9 @@ exec sleep 30
 	case <-time.After(5 * time.Second):
 		t.Fatal("no OTP prompt event")
 	}
-	assert.Error(t, c.SubmitOTP(strings.Repeat("1", maxOTPLength+1)))
+	for _, bad := range []string{"", "12\n34", "12\r34", "12\x0034", strings.Repeat("1", 65)} {
+		assert.Error(t, c.SubmitOTP(bad), "%q must be rejected", bad)
+	}
 	require.NoError(t, c.SubmitOTP("123456"))
 	assert.Error(t, c.SubmitOTP("123456"), "one answer per prompt")
 
@@ -101,4 +102,52 @@ func TestScanLinesAndPrompts_LongUnterminatedLine(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, len(data), advance)
 	assert.Equal(t, data, token)
+}
+
+// An unanswered prompt from a failed attempt must not let a token reach the
+// next attempt before that one asks for it.
+func TestController_UnansweredPromptDoesNotCarryOver(t *testing.T) {
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "openfortivpn")
+	marker := filepath.Join(dir, "prompted-once")
+	require.NoError(t, os.WriteFile(fake, []byte(`#!/bin/sh
+if [ ! -e '`+marker+`' ]; then
+	touch '`+marker+`'
+	printf 'Two-factor authentication token: '
+	exit 1
+fi
+exec sleep 30
+`), 0o700))
+
+	c := NewController(fake, WithDirectMode())
+	prompted := make(chan struct{}, 1)
+	ended := make(chan struct{}, 1)
+	c.OnEvent(func(e *OutputEvent) {
+		if e.Type == EventOTPRequired {
+			prompted <- struct{}{}
+		}
+	})
+	c.OnStateChange(func(_, state ConnectionState) {
+		if state.IsTerminal() {
+			ended <- struct{}{}
+		}
+	})
+
+	p := &profile.Profile{
+		ID: "550e8400-e29b-41d4-a716-446655440000", Name: "t", Host: "vpn.example.com",
+		Port: 443, Username: "u", AuthMethod: profile.AuthMethodPassword,
+	}
+	require.NoError(t, c.Connect(context.Background(), p, &ConnectOptions{Password: "secret"}))
+	for _, ch := range []chan struct{}{prompted, ended} {
+		select {
+		case <-ch:
+		case <-time.After(5 * time.Second):
+			t.Fatal("first attempt did not prompt and end")
+		}
+	}
+
+	require.NoError(t, c.Connect(context.Background(), p, &ConnectOptions{Password: "secret"}))
+	defer func() { assert.NoError(t, c.Disconnect(context.Background())) }()
+
+	assert.Error(t, c.SubmitOTP("123456"), "the new attempt has not asked for a token")
 }

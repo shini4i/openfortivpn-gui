@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -18,15 +19,32 @@ func (adoptedController) GetAssignedIP() string { return "10.0.0.2" }
 func (adoptedController) GetInterface() string { return "lo" }
 
 func TestShowInitialState_TrayShowsExistingTunnel(t *testing.T) {
-	for _, state := range []vpn.ConnectionState{vpn.StateConnected, vpn.StateDisconnected} {
-		w := &MainWindow{deps: &MainWindowDeps{
-			VPNController: adoptedController{&fakeController{state: state}},
-			Tray:          NewTrayIcon(),
-		}}
+	tests := []struct {
+		name   string
+		daemon vpn.ConnectionState
+		before vpn.ConnectionState
+		want   vpn.ConnectionState
+	}{
+		{"connected tunnel", vpn.StateConnected, vpn.StateDisconnected, vpn.StateConnected},
+		{"tunnel still connecting", vpn.StateConnecting, vpn.StateDisconnected, vpn.StateConnecting},
+		{"no tunnel", vpn.StateDisconnected, vpn.StateConnected, vpn.StateDisconnected},
+		// A failure left over from an earlier session has no error to explain it.
+		{"stale failure shows as disconnected", vpn.StateFailed, vpn.StateConnected, vpn.StateDisconnected},
+	}
 
-		w.showInitialState()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tray := NewTrayIcon()
+			tray.SetState(tt.before)
+			w := &MainWindow{deps: &MainWindowDeps{
+				VPNController: adoptedController{&fakeController{state: tt.daemon}},
+				Tray:          tray,
+			}}
 
-		assert.Equal(t, state, trayState(w.deps.Tray))
+			w.showInitialState()
+
+			assert.Equal(t, tt.want, trayState(tray))
+		})
 	}
 }
 
@@ -42,28 +60,47 @@ func TestTrayOnReady_ShowsStateSetBeforeTheMenuExisted(t *testing.T) {
 }
 
 func TestShowInitialState_StartsStatsOnlyForAnExistingTunnel(t *testing.T) {
-	for state, want := range map[vpn.ConnectionState]bool{vpn.StateConnected: true, vpn.StateDisconnected: false} {
-		collector := stats.NewCollector(time.Hour)
-		w := &MainWindow{
-			deps: &MainWindowDeps{
-				VPNController:  adoptedController{&fakeController{state: state}},
-				StatsCollector: collector,
-			},
-			statsDisplay: &StatsDisplay{}, // updates are only queued, never run here
-		}
+	tests := []struct {
+		name   string
+		daemon vpn.ConnectionState
+		want   bool
+	}{
+		{"connected tunnel", vpn.StateConnected, true},
+		{"no tunnel", vpn.StateDisconnected, false},
+		{"stale failure", vpn.StateFailed, false},
+	}
 
-		w.showInitialState()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.want {
+				if _, err := os.Stat("/sys/class/net/lo/statistics/rx_bytes"); err != nil {
+					t.Skip("loopback sysfs statistics not available")
+				}
+			}
+			collector := stats.NewCollector(time.Hour)
+			w := &MainWindow{
+				deps: &MainWindowDeps{
+					VPNController:  adoptedController{&fakeController{state: tt.daemon}},
+					StatsCollector: collector,
+				},
+				statsDisplay: &StatsDisplay{}, // updates are only queued, never run here
+			}
 
-		if want {
-			assert.Eventually(t, collector.IsRunning, time.Second, 10*time.Millisecond)
-			collector.Stop()
-		} else {
-			assert.False(t, collector.IsRunning())
-		}
+			w.showInitialState()
+
+			if tt.want {
+				assert.Eventually(t, collector.IsRunning, time.Second, 10*time.Millisecond)
+				collector.Stop()
+			} else {
+				assert.False(t, collector.IsRunning())
+			}
+		})
 	}
 }
 
-func TestTrayRedraw_ConcurrentStateChangesEndOnTheLatest(t *testing.T) {
+// Overlapping redraws must neither deadlock nor leave the menu showing a state
+// other than the stored one.
+func TestTrayRedraw_ConcurrentStateChangesDoNotDeadlock(t *testing.T) {
 	tray := NewTrayIcon()
 	defer close(tray.done)
 	tray.onReady()

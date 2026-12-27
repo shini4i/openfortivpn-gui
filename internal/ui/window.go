@@ -392,8 +392,7 @@ func (w *MainWindow) handleStateChange(oldState, newState vpn.ConnectionState) {
 		// to ensure proper cleanup during reconnects and avoid carrying stale baseline data
 		switch newState {
 		case vpn.StateConnected:
-			w.statsDisplay.SetVisible(true)
-			w.startStatsCollector()
+			w.showStats()
 		case vpn.StateDisconnected, vpn.StateFailed:
 			w.statsDisplay.SetVisible(false)
 			w.stopStatsCollector()
@@ -800,8 +799,8 @@ func (w *MainWindow) connect() {
 
 	// Get password from keyring for password-based auth
 	password, err := w.deps.KeyringStore.Get(currentProfile.ID)
-	if err != nil || password == "" {
-		// Show password dialog
+	if err != nil || !vpn.ValidPassword(password) {
+		// Ask again: a malformed stored password would be refused on every attempt.
 		w.showPasswordDialog(currentProfile)
 		return
 	}
@@ -1128,19 +1127,23 @@ func (w *MainWindow) reconnectGaveUp(err error) {
 
 // showInitialState adopts a tunnel that was already up when the window was
 // created: the helper daemon outlives the GUI, and no state change announces a
-// connection that does not change.
+// connection that does not change. A Failed state left by an earlier session
+// shows as Disconnected, because its error is no longer available to explain it.
 func (w *MainWindow) showInitialState() {
-	w.showActualState()
+	state := w.deps.VPNController.GetState()
+	if state == vpn.StateFailed {
+		state = vpn.StateDisconnected
+	}
+	w.showState(state)
 
-	if w.deps.VPNController.GetState() != vpn.StateConnected {
+	if state != vpn.StateConnected {
 		return
 	}
 	if ip := w.deps.VPNController.GetAssignedIP(); ip != "" && w.statusDisplay != nil {
 		w.statusDisplay.SetAssignedIP(ip)
 	}
 	if w.statsDisplay != nil {
-		w.statsDisplay.SetVisible(true)
-		w.startStatsCollector()
+		w.showStats()
 	}
 }
 
@@ -1148,7 +1151,12 @@ func (w *MainWindow) showInitialState() {
 // connect button and the tray, replacing a Reconnecting display. Must run on
 // the GTK main thread.
 func (w *MainWindow) showActualState() {
-	state := w.deps.VPNController.GetState()
+	w.showState(w.deps.VPNController.GetState())
+}
+
+// showState shows state in the status display, the connect button and the
+// tray. Must run on the GTK main thread.
+func (w *MainWindow) showState(state vpn.ConnectionState) {
 	if w.statusDisplay != nil {
 		w.statusDisplay.SetState(state)
 	}
@@ -1190,6 +1198,13 @@ func (w *MainWindow) openBrowser(url string) {
 		slog.Error("Failed to open browser", "error", err)
 		w.showError("Browser Error", "Failed to open browser for SAML authentication: "+err.Error())
 	}
+}
+
+// showStats reveals the traffic statistics of a connected tunnel and starts
+// collecting them. Must run on the GTK main thread.
+func (w *MainWindow) showStats() {
+	w.statsDisplay.SetVisible(true)
+	w.startStatsCollector()
 }
 
 // startStatsCollector starts the stats collector for the current VPN interface.
