@@ -57,6 +57,8 @@ sudo usermod -aG openfortivpn-gui $USER
 sudo systemctl enable --now openfortivpn-gui-helper
 ```
 
+Upgrading the package restarts a running helper, which disconnects an active tunnel.
+
 ### Debian/Ubuntu
 
 > [!WARNING]
@@ -75,6 +77,8 @@ sudo usermod -aG openfortivpn-gui $USER
 # Log out and back in, then:
 sudo systemctl enable --now openfortivpn-gui-helper
 ```
+
+Upgrading the package restarts a running helper, which disconnects an active tunnel.
 
 ### Verifying Releases
 

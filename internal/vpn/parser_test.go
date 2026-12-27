@@ -164,6 +164,10 @@ func TestParseLine_OTPRequired(t *testing.T) {
 	lines := []string{
 		"Two-factor authentication token:",
 		"Please enter OTP:",
+		"Two-factor authentication token: ",
+		"One-time password: ",
+		"OTP: ",
+		"Please enter the code sent to your email: ",
 	}
 
 	for _, line := range lines {
@@ -331,4 +335,31 @@ func TestParseLine_CredentialFailureReachesMatcher(t *testing.T) {
 			assert.Equal(t, tt.want, IsCredentialFailure(event.Message))
 		})
 	}
+}
+
+// Text after the colon means the line is a log message, not a prompt waiting
+// for input, so it must not open the token dialog.
+func TestParseLine_OTPMentionIsNotAPrompt(t *testing.T) {
+	lines := []string{
+		"Two-factor authentication token: accepted",
+		"DEBUG:  otp: received",
+		"INFO:   One-time password: sent by email",
+	}
+
+	for _, line := range lines {
+		t.Run(line, func(t *testing.T) {
+			event := ParseLine(line)
+			if event != nil {
+				assert.NotEqual(t, EventOTPRequired, event.Type)
+			}
+		})
+	}
+}
+
+func TestScanLinesAndPrompts_TextAfterPromptWaitsForNewline(t *testing.T) {
+	advance, token, err := scanLinesAndPrompts([]byte("Two-factor authentication token: accepted"), false)
+
+	require.NoError(t, err)
+	assert.Zero(t, advance)
+	assert.Nil(t, token)
 }

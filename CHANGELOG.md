@@ -14,20 +14,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - One-time passwords of up to 64 characters are now accepted, so YubiKey
   tokens work. The limit used to be 16 characters.
 - Pressing Enter in the one-time password dialog now submits it.
+- The one-time password is now requested after the gateway has accepted the
+  password, instead of before connecting. Gateways that deliver the code by
+  email or SMS could not be used, because no code is sent until the connection
+  has started. Password profiles without the 2FA option also get the prompt
+  instead of hanging.
+- Upgrading the package no longer stops and disables the helper daemon. A
+  running helper is restarted on the new version instead, which drops an
+  active tunnel. Upgrading from 0.5.0 or earlier still disables it one last
+  time: re-enable it with `sudo systemctl enable --now openfortivpn-gui-helper`.
 
 ### Security
 
 - Release binaries are now built with Go 1.27.5, which fixes excessive memory
   use when decoding JSON (GO-2026-7038).
-
-### Fixed
-
-- The one-time password is now requested after the gateway has accepted the
-  password, instead of before connecting. Gateways that deliver the code by
-  email or SMS could not be used, because no code is sent until the connection
-  has started. Password profiles without the 2FA option also get the prompt
-  instead of hanging. The helper daemon must be updated along with the
-  application.
 
 ## [0.5.0] - 2026-12-01
 

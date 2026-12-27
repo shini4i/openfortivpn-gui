@@ -142,6 +142,19 @@ func TestMainWindow_DiscardRejectedPassword(t *testing.T) {
 		assert.Empty(t, kr.deleted, "a rejected token must not invalidate the account password")
 	})
 
+	// A password profile whose gateway asked for a token gets the same gateway
+	// error for a wrong token, so its valid saved password must survive.
+	t.Run("token requested in the attempt keeps the stored password", func(t *testing.T) {
+		kr := &fakeKeyring{password: "right"}
+		w := newWindow(kr, passwordProfile())
+		w.otpRequested = true
+
+		w.discardRejectedPassword(errors.New(
+			"Could not authenticate to gateway. Please check the password, client certificate, etc."))
+
+		assert.Empty(t, kr.deleted, "a rejected token must not invalidate the account password")
+	})
+
 	t.Run("credential failure discards the stored password", func(t *testing.T) {
 		kr := &fakeKeyring{password: "wrong"}
 		w := newWindow(kr, passwordProfile())

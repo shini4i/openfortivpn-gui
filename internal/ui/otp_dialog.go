@@ -1,17 +1,11 @@
 package ui
 
 import (
-	"regexp"
-
 	"github.com/diamondburned/gotk4-adwaita/pkg/adw"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
-)
 
-// otpPattern matches valid OTP codes: 4-64 alphanumeric characters.
-// Most authenticators produce 6-digit codes, but FortiToken hardware, SMS tokens
-// and YubiKeys can be longer and alphanumeric. openfortivpn holds at most 64
-// characters (OTP_SIZE).
-var otpPattern = regexp.MustCompile(`^[A-Za-z0-9]{4,64}$`)
+	"github.com/shini4i/openfortivpn-gui/internal/vpn"
+)
 
 // OTPDialogResult represents the result of the OTP dialog.
 type OTPDialogResult struct {
@@ -31,12 +25,6 @@ type OTPDialog struct {
 
 	// Guard flag to prevent double callback invocation
 	resultSent bool
-}
-
-// isValidOTP checks if the given string is a valid OTP code.
-// Valid OTPs are 4-64 alphanumeric characters.
-func isValidOTP(otp string) bool {
-	return otpPattern.MatchString(otp)
 }
 
 // NewOTPDialog creates a new OTP entry dialog.
@@ -97,7 +85,7 @@ func (od *OTPDialog) setupDialog() {
 
 	// Gate Submit on validity as the user types.
 	od.otpEntry.ConnectChanged(func() {
-		od.dialog.SetResponseEnabled("submit", isValidOTP(od.otpEntry.Text()))
+		od.dialog.SetResponseEnabled("submit", vpn.ValidOTP(od.otpEntry.Text()))
 	})
 }
 
@@ -130,14 +118,4 @@ func (od *OTPDialog) Close() {
 // OnResult registers a callback for when the dialog is closed.
 func (od *OTPDialog) OnResult(callback func(result OTPDialogResult)) {
 	od.onResult = callback
-}
-
-// ShowOTPDialog is a convenience function to show an OTP dialog and get the result.
-// It returns the OTP string and a boolean indicating whether the dialog was cancelled.
-func ShowOTPDialog(parent gtk.Widgetter, callback func(otp string, cancelled bool)) {
-	dialog := NewOTPDialog()
-	dialog.OnResult(func(result OTPDialogResult) {
-		callback(result.OTP, result.Cancelled)
-	})
-	dialog.Present(parent)
 }

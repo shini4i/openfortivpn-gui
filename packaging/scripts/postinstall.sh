@@ -13,9 +13,14 @@ if ! getent group openfortivpn-gui >/dev/null 2>&1; then
     fi
 fi
 
-# Reload systemd to pick up new service file
+# Reload systemd to pick up new service file. On upgrade (deb: "configure" with
+# the old version, rpm: "2"), restart a running helper so it serves the new
+# binary: the GUI and helper protocol must match. This drops a live tunnel.
 if command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload || true
+    if { [ "$1" = "configure" ] && [ -n "$2" ]; } || [ "$1" = "2" ]; then
+        systemctl try-restart openfortivpn-gui-helper || true
+    fi
 fi
 
 # Refresh the icon cache so the app icon shows up immediately

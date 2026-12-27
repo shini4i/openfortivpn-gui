@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -485,6 +484,12 @@ func (c *Controller) Connect(ctx context.Context, p *profile.Profile, opts *Conn
 		return fmt.Errorf("invalid profile: %w", err)
 	}
 
+	if opts != nil {
+		if err := validateCredentials(opts); err != nil {
+			return err
+		}
+	}
+
 	// Transition to connecting state
 	attempt, err := c.beginAttempt()
 	if err != nil {
@@ -620,14 +625,10 @@ func (c *Controller) setupCredentialInput(p *profile.Profile, opts *ConnectOptio
 	}()
 }
 
-// Scanner buffer sizing for openfortivpn output. The bufio.Scanner default
-// caps tokens at 64 KiB; a single longer line would error the scanner and
-// silently kill output processing for the rest of the connection, so the cap
-// is raised explicitly.
 // SubmitOTP answers the 2FA prompt of the connection attempt in progress. Like
 // the password, the token is written to stdin and never passed as an argument.
 func (c *Controller) SubmitOTP(otp string) error {
-	if otp == "" || len(otp) > maxOTPLength || strings.ContainsAny(otp, "\r\n") {
+	if !ValidOTP(otp) {
 		return errors.New("invalid one-time password")
 	}
 
@@ -648,9 +649,10 @@ func (c *Controller) SubmitOTP(otp string) error {
 	return nil
 }
 
-// maxOTPLength is well above any token; a YubiKey one is 44 characters.
-const maxOTPLength = 256
-
+// Scanner buffer sizing for openfortivpn output. The bufio.Scanner default
+// caps tokens at 64 KiB; a single longer line would error the scanner and
+// silently kill output processing for the rest of the connection, so the cap
+// is raised explicitly.
 const (
 	outputScannerInitialSize = 64 * 1024
 	outputScannerMaxLineSize = 1024 * 1024

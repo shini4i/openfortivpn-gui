@@ -33,6 +33,11 @@ type fakeDaemon struct {
 	state      vpn.ConnectionState
 	assignedIP string
 
+	// otpArgs receives the parameters of each submit_otp request; rejectOTP,
+	// guarded by mu, makes the daemon answer them with an error.
+	otpArgs   chan protocol.SubmitOTPParams
+	rejectOTP bool
+
 	mu   sync.Mutex
 	conn net.Conn
 	held chan struct{}
@@ -59,6 +64,7 @@ func startFakeDaemon(t *testing.T, state vpn.ConnectionState, assignedIP string)
 	d := &fakeDaemon{
 		path:        path,
 		connectArgs: make(chan protocol.ConnectParams, 1),
+		otpArgs:     make(chan protocol.SubmitOTPParams, 1),
 		state:       state,
 		assignedIP:  assignedIP,
 		heldReqs:    make(chan protocol.Command, 4),
@@ -111,6 +117,17 @@ func startFakeDaemon(t *testing.T, state vpn.ConnectionState, assignedIP string)
 				_ = json.Unmarshal(req.Params, &params)
 				d.connectArgs <- params
 				resp, _ = protocol.NewSuccessResponse(req.ID, nil)
+			case protocol.CommandSubmitOTP:
+				var params protocol.SubmitOTPParams
+				_ = json.Unmarshal(req.Params, &params)
+				d.otpArgs <- params
+				resp, _ = protocol.NewSuccessResponse(req.ID, nil)
+				d.mu.Lock()
+				reject := d.rejectOTP
+				d.mu.Unlock()
+				if reject {
+					resp = protocol.NewErrorResponse(req.ID, protocol.ErrCodeInvalidState, "no pending connection")
+				}
 			default:
 				resp, _ = protocol.NewSuccessResponse(req.ID, nil)
 			}
@@ -452,4 +469,40 @@ func TestHelperClient_HandleEvent_RecordsAddressForLiveTunnel(t *testing.T) {
 	c.handleEvent(gotIPEvent(t, "10.0.0.2"))
 
 	assert.Equal(t, "10.0.0.2", c.GetAssignedIP())
+}
+
+func TestHelperClient_SubmitOTP_ForwardsToken(t *testing.T) {
+	daemon := startFakeDaemon(t, vpn.StateConnecting, "")
+
+	client, err := NewHelperClientWithPath(daemon.path)
+	require.NoError(t, err)
+	defer func() { _ = client.Close() }()
+
+	require.NoError(t, client.SubmitOTP("123456"))
+
+	select {
+	case params := <-daemon.otpArgs:
+		assert.Equal(t, "123456", params.OTP)
+	case <-time.After(2 * time.Second):
+		t.Fatal("daemon did not receive a submit_otp request")
+	}
+}
+
+func TestHelperClient_SubmitOTP_ReturnsDaemonError(t *testing.T) {
+	daemon := startFakeDaemon(t, vpn.StateConnecting, "")
+	daemon.mu.Lock()
+	daemon.rejectOTP = true
+	daemon.mu.Unlock()
+
+	client, err := NewHelperClientWithPath(daemon.path)
+	require.NoError(t, err)
+	defer func() { _ = client.Close() }()
+
+	assert.ErrorContains(t, client.SubmitOTP("123456"), "no pending connection")
+
+	select {
+	case <-daemon.otpArgs:
+	case <-time.After(2 * time.Second):
+		t.Fatal("daemon did not receive a submit_otp request")
+	}
 }

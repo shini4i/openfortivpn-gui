@@ -63,14 +63,44 @@ func TestPromptOTP(t *testing.T) {
 		assert.Equal(t, 1, c.disconnects)
 	})
 
-	t.Run("rejected submission disconnects", func(t *testing.T) {
+	t.Run("rejected submission shows the error and disconnects", func(t *testing.T) {
 		w, c, _, answer := otpWindow()
+		var shownErrors []string
+		w.presentError = func(_, message string) { shownErrors = append(shownErrors, message) }
 		c.otpErr = errors.New("gone")
 		w.trackAttempt(p)
 		w.promptOTP()
 		(*answer)(OTPDialogResult{OTP: "123456"})
 
+		assert.Equal(t, []string{"gone"}, shownErrors)
 		assert.Equal(t, 1, c.disconnects)
+	})
+
+	t.Run("late answer from a replaced prompt is ignored", func(t *testing.T) {
+		w, c, shown, answer := otpWindow()
+		w.trackAttempt(p)
+		w.promptOTP()
+		stale := *answer
+		w.trackAttempt(p)
+		w.promptOTP()
+		stale(OTPDialogResult{OTP: "123456"})
+		stale(OTPDialogResult{Cancelled: true})
+
+		assert.Empty(t, c.otps)
+		assert.Zero(t, c.disconnects)
+		assert.Len(t, *shown, 2)
+		assert.NotNil(t, w.otpDialog, "the current prompt stays open")
+		assert.False(t, (*shown)[1].closed)
+	})
+
+	t.Run("prompt event from the controller opens the dialog", func(t *testing.T) {
+		w, _, shown, _ := otpWindow()
+		w.scheduleOnMain = func(fn func()) { fn() }
+		w.trackAttempt(p)
+
+		w.handleEvent(&vpn.OutputEvent{Type: vpn.EventOTPRequired})
+
+		assert.Len(t, *shown, 1)
 	})
 
 	t.Run("new attempt closes the prompt and forgets the request", func(t *testing.T) {
