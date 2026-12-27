@@ -406,6 +406,8 @@ type mockController struct {
 	connectCalls  int
 	state         vpn.ConnectionState
 	connectErr    error
+	otps          []string
+	otpErr        error
 	onStateChange func(old, new vpn.ConnectionState)
 	onOutput      func(line string)
 	onEvent       func(event *vpn.OutputEvent)
@@ -438,6 +440,10 @@ func (c *mockController) connectCallCount() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.connectCalls
+}
+func (c *mockController) SubmitOTP(otp string) error {
+	c.otps = append(c.otps, otp)
+	return c.otpErr
 }
 func (c *mockController) Disconnect(_ context.Context) error { return nil }
 func (c *mockController) OnStateChange(cb func(old, new vpn.ConnectionState)) {
@@ -641,6 +647,40 @@ func TestHandleConnect_RejectsUnscreenedTextParams(t *testing.T) {
 			assert.Equal(t, protocol.ErrCodeProfileInvalid, resp.Error.Code)
 			assert.Zero(t, ctrl.connectCallCount(),
 				"the controller must never be reached with unscreened params")
+		})
+	}
+}
+
+func TestManager_SubmitOTP(t *testing.T) {
+	tests := []struct {
+		name     string
+		clientID string
+		params   string
+		otpErr   error
+		wantOK   bool
+		wantSent []string
+	}{
+		{name: "owner", clientID: "owner", params: `{"otp":"123456"}`, wantOK: true, wantSent: []string{"123456"}},
+		{name: "other client", clientID: "other", params: `{"otp":"123456"}`},
+		{name: "bad params", clientID: "owner", params: `[`},
+		{name: "controller refuses", clientID: "owner", params: `{"otp":"123456"}`, otpErr: errors.New("not waiting"), wantSent: []string{"123456"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			controller := newMockController()
+			controller.otpErr = tt.otpErr
+			m := NewManagerWithController(controller, newRecordingSender())
+			m.activeClientID = "owner"
+
+			resp := m.HandleRequest(&protocol.Request{
+				ID:      "1",
+				Command: protocol.CommandSubmitOTP,
+				Params:  []byte(tt.params),
+			}, tt.clientID)
+
+			assert.Equal(t, tt.wantOK, resp.Success)
+			assert.Equal(t, tt.wantSent, controller.otps)
 		})
 	}
 }

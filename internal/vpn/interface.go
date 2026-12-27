@@ -34,6 +34,10 @@ type VPNController interface {
 	// Returns an error if the connection cannot be started.
 	Connect(ctx context.Context, p *profile.Profile, opts *ConnectOptions) error
 
+	// SubmitOTP sends the one-time password the pending connection asked for,
+	// signalled by an EventOTPRequired event.
+	SubmitOTP(otp string) error
+
 	// Disconnect terminates the active VPN connection.
 	// The context can be used to cancel the disconnection attempt.
 	// Returns an error if disconnection fails.

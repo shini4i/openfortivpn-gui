@@ -639,6 +639,8 @@ func TestMainWindow_ShowError(t *testing.T) {
 // calls. Methods the window tests never reach are left to the embedded nil
 // interface, so an unexpected call panics.
 type fakeController struct {
+	otps   []string
+	otpErr error
 	vpn.VPNController
 	state         vpn.ConnectionState
 	connects      int
@@ -648,12 +650,17 @@ type fakeController struct {
 }
 
 func (f *fakeController) GetState() vpn.ConnectionState { return f.state }
-func (f *fakeController) CanConnect() bool               { return f.state.CanConnect() }
-func (f *fakeController) CanDisconnect() bool            { return f.state.CanDisconnect() }
+func (f *fakeController) CanConnect() bool              { return f.state.CanConnect() }
+func (f *fakeController) CanDisconnect() bool           { return f.state.CanDisconnect() }
 
 func (f *fakeController) Connect(context.Context, *profile.Profile, *vpn.ConnectOptions) error {
 	f.connects++
 	return f.connectErr
+}
+
+func (f *fakeController) SubmitOTP(otp string) error {
+	f.otps = append(f.otps, otp)
+	return f.otpErr
 }
 
 func (f *fakeController) Disconnect(context.Context) error {

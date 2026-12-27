@@ -31,6 +31,8 @@ const (
 	CommandDisconnect Command = "disconnect"
 	// CommandStatus queries the current VPN status.
 	CommandStatus Command = "status"
+	// CommandSubmitOTP answers the 2FA prompt of a pending connection.
+	CommandSubmitOTP Command = "submit_otp"
 )
 
 // EventName identifies the type of event.
@@ -121,6 +123,11 @@ type ConnectParams struct {
 	SetRoutes bool `json:"set_routes"`
 	// HalfInternetRoutes uses /1 routes instead of default route.
 	HalfInternetRoutes bool `json:"half_internet_routes"`
+}
+
+// SubmitOTPParams carries the one-time password for CommandSubmitOTP.
+type SubmitOTPParams struct {
+	OTP string `json:"otp"`
 }
 
 // StatusResult contains the result of a status query.
