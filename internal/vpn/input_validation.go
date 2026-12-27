@@ -6,16 +6,17 @@ import (
 	"strings"
 )
 
-// otpFormat matches valid one-time passwords: 4-64 alphanumeric characters.
-// Most authenticators produce 6-digit codes, but FortiToken hardware, SMS
-// tokens and YubiKeys can be longer and alphanumeric. openfortivpn holds at
-// most 64 characters (OTP_SIZE).
-var otpFormat = regexp.MustCompile(`^[A-Za-z0-9]{4,64}$`)
+// otpFormat matches valid one-time passwords: 4-63 alphanumeric characters,
+// covering 6-digit codes, FortiToken, SMS and YubiKey tokens. openfortivpn
+// reads at most 64 bytes (OTP_SIZE) with the newline, so a longer token would
+// leave bytes on stdin to answer its next prompt.
+var otpFormat = regexp.MustCompile(`^[A-Za-z0-9]{4,63}$`)
 
-// maxPasswordLength bounds the password written to openfortivpn's stdin. It
-// keeps the credential payload far below the 64 KiB pipe buffer, so a write
-// to a process that stopped reading cannot block.
-const maxPasswordLength = 1024
+// maxPasswordLength is the longest password openfortivpn reads whole: at most
+// 256 bytes (PASSWORD_SIZE) with the newline. Longer, the rest would answer
+// its next prompt. It also keeps the payload far below the 64 KiB pipe buffer,
+// so a write to a process that stopped reading cannot block.
+const maxPasswordLength = 255
 
 // ValidOTP reports whether otp is a well-formed one-time password.
 func ValidOTP(otp string) bool {
