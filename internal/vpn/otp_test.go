@@ -151,3 +151,40 @@ exec sleep 30
 
 	assert.Error(t, c.SubmitOTP("123456"), "the new attempt has not asked for a token")
 }
+
+// openfortivpn waits forever for the passphrase of an encrypted client key.
+// The attempt must fail with an explanation and the process must end by itself.
+func TestController_EncryptedClientKeyFails(t *testing.T) {
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "openfortivpn")
+	exited := filepath.Join(dir, "exited")
+	require.NoError(t, os.WriteFile(fake, []byte(`#!/bin/sh
+printf 'Enter PEM pass phrase: '
+read -r passphrase
+touch '`+exited+`'
+`), 0o700))
+
+	c := NewController(fake, WithDirectMode())
+	errs := make(chan error, 1)
+	c.OnError(func(err error) { errs <- err })
+
+	p := &profile.Profile{
+		ID: "550e8400-e29b-41d4-a716-446655440000", Name: "t", Host: "vpn.example.com",
+		Port: 443, AuthMethod: profile.AuthMethodCertificate,
+		ClientCertPath: "/tmp/client.crt", ClientKeyPath: "/tmp/client.key",
+	}
+	require.NoError(t, c.Connect(context.Background(), p, nil))
+
+	select {
+	case err := <-errs:
+		assert.ErrorIs(t, err, ErrEncryptedClientKey)
+	case <-time.After(5 * time.Second):
+		_ = c.Disconnect(context.Background())
+		t.Fatal("the passphrase prompt was not reported")
+	}
+	assert.Eventually(t, func() bool { return c.GetState() == StateFailed }, time.Second, 10*time.Millisecond)
+	assert.Eventually(t, func() bool {
+		_, err := os.Stat(exited)
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond, "openfortivpn must not be left waiting for input")
+}

@@ -281,6 +281,10 @@ func TestMainWindow_HandleError_DropsSupersededConnection(t *testing.T) {
 			scheduleOnMain:    func(fn func()) { fn() },
 		}
 		w.presentError = func(_, message string) { *shown = append(*shown, message) }
+		w.presentVPNError = func(message string, _ func()) vpnErrorDialog {
+			*shown = append(*shown, message)
+			return &fakeErrorDialog{}
+		}
 		w.connection.begin()
 		return w
 	}

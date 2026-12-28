@@ -84,6 +84,10 @@ type MainWindow struct {
 	// connection has begun in between.
 	connection connectionCounter
 
+	// vpnErrors is the report of the current attempt's errors, nil until the
+	// first one.
+	vpnErrors *vpnErrorReport
+
 	// Callbacks
 	onProfileConnecting func(profileID string)
 
@@ -96,6 +100,10 @@ type MainWindow struct {
 	// injectable so tests can drive handlers that report failures without
 	// constructing GTK widgets.
 	presentError func(title, message string)
+
+	// presentVPNError opens the dialog that collects one attempt's errors. It
+	// defaults to showVPNErrorDialog and is injectable like presentError.
+	presentVPNError func(message string, onDismissed func()) vpnErrorDialog
 
 	// presentToast shows a transient confirmation. It defaults to showToast and
 	// is injectable for the same reason as presentError.
@@ -114,6 +122,7 @@ func NewMainWindow(app *adw.Application, deps *MainWindowDeps) *MainWindow {
 		scheduleOnMain: func(fn func()) { glib.IdleAdd(fn) },
 	}
 	w.presentError = w.showErrorDialog
+	w.presentVPNError = w.showVPNErrorDialog
 	w.presentOTP = w.showOTPPrompt
 	w.presentToast = w.showToast
 	w.showSavedProfile = w.refreshProfileList
@@ -409,7 +418,7 @@ func (w *MainWindow) handleStateChange(oldState, newState vpn.ConnectionState) {
 // handleError reports a VPN error to the user.
 //
 // Errors are emitted on the controller's output-processing goroutine.
-// presentError constructs and presents a GTK dialog, which is not thread-safe,
+// presentVPNError constructs and presents a GTK dialog, which is not thread-safe,
 // so the work is marshaled onto the main thread via scheduleOnMain.
 func (w *MainWindow) handleError(err error) {
 	connection := w.connection.current()
@@ -419,7 +428,7 @@ func (w *MainWindow) handleError(err error) {
 			return
 		}
 		w.discardRejectedPassword(err)
-		w.showError("VPN Error", err.Error())
+		w.reportVPNError(err.Error())
 	})
 }
 
@@ -936,6 +945,7 @@ func (w *MainWindow) trackAttempt(p *profile.Profile) {
 	w.closeOTPDialog()
 	w.otpRequested = false
 	w.connectingProfile = p
+	w.vpnErrors = nil
 
 	// A reconnect passes the profile as it was when connected, so its name may be out of date.
 	name := p.Name
@@ -1064,8 +1074,8 @@ func (w *MainWindow) updateConnectButton(state vpn.ConnectionState) {
 	}
 }
 
-// showError reports a failure to the user. Every error path goes through here,
-// so the presentError seam captures all of them.
+// showError reports a failure to the user in its own dialog, through the
+// presentError seam. Errors from the VPN controller go through reportVPNError.
 func (w *MainWindow) showError(title, message string) {
 	w.presentError(title, message)
 }
@@ -1074,11 +1084,17 @@ func (w *MainWindow) showError(title, message string) {
 // window is shown first: in tray-only mode it is hidden, and a dialog on a
 // hidden window displays nothing (see ensureWindowVisible).
 func (w *MainWindow) showErrorDialog(title, message string) {
+	w.openErrorDialog(title, message)
+}
+
+// openErrorDialog is showErrorDialog returning the dialog it presented.
+func (w *MainWindow) openErrorDialog(title, message string) *adw.AlertDialog {
 	w.ensureWindowVisible()
 	dialog := adw.NewAlertDialog(title, message)
 	dialog.AddResponse("ok", "OK")
 	dialog.SetDefaultResponse("ok")
 	dialog.Present(w.window)
+	return dialog
 }
 
 // showToast displays a transient confirmation over the window content.

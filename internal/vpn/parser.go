@@ -26,6 +26,8 @@ const (
 	EventOTPRequired EventType = "otp_required"
 	// EventPasswordRequired indicates password input is needed.
 	EventPasswordRequired EventType = "password_required"
+	// EventKeyPassphraseRequired indicates the client key is encrypted.
+	EventKeyPassphraseRequired EventType = "key_passphrase_required"
 )
 
 // OutputEvent represents a parsed event from openfortivpn output.
@@ -75,6 +77,9 @@ var (
 	// Matches OTP/2FA prompts. Anchored at the end of the text because
 	// openfortivpn prints the prompt without a newline and then waits for input.
 	otpPattern = regexp.MustCompile(`(?i)(two-factor authentication token|one-time password|\botp|please [^:]*\b(code|token|passcode)\b[^:]*):\s*$`)
+
+	// Matches the prompt for an encrypted client key, unterminated like the OTP one.
+	keyPassphrasePattern = regexp.MustCompile(`Enter PEM pass phrase:\s*$`)
 
 	// Matches password prompts
 	passwordPattern = regexp.MustCompile(`(?i)(password:)`)
@@ -157,6 +162,14 @@ func ParseLine(line string) *OutputEvent {
 		}
 	}
 
+	// Check for client key passphrase prompt
+	if keyPassphrasePattern.MatchString(line) {
+		return &OutputEvent{
+			Type:    EventKeyPassphraseRequired,
+			Message: line,
+		}
+	}
+
 	// Check for password prompt
 	if passwordPattern.MatchString(line) {
 		return &OutputEvent{
@@ -174,12 +187,15 @@ func ParseLine(line string) *OutputEvent {
 const promptTailSize = 256
 
 // scanLinesAndPrompts splits like bufio.ScanLines, but also returns an
-// unterminated 2FA prompt, which would otherwise only arrive after the token it
-// is asking for had already been entered.
+// unterminated prompt for a 2FA token or a key passphrase, which would otherwise
+// only arrive after it had been answered.
 func scanLinesAndPrompts(data []byte, atEOF bool) (int, []byte, error) {
 	advance, token, err := bufio.ScanLines(data, atEOF)
-	if advance == 0 && token == nil && err == nil && otpPattern.Match(data[max(0, len(data)-promptTailSize):]) {
-		return len(data), data, nil
+	if advance == 0 && token == nil && err == nil {
+		tail := data[max(0, len(data)-promptTailSize):]
+		if otpPattern.Match(tail) || keyPassphrasePattern.Match(tail) {
+			return len(data), data, nil
+		}
 	}
 	return advance, token, err
 }

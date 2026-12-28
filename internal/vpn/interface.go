@@ -38,9 +38,9 @@ type VPNController interface {
 	// signalled by an EventOTPRequired event.
 	SubmitOTP(otp string) error
 
-	// Disconnect terminates the active VPN connection.
-	// The context can be used to cancel the disconnection attempt.
-	// Returns an error if disconnection fails.
+	// Disconnect terminates the active VPN connection. On error the connection
+	// may still be running. Cancelling ctx does not necessarily stop a
+	// disconnection that has already started.
 	Disconnect(ctx context.Context) error
 
 	// OnStateChange registers a callback that is invoked when the connection state changes.

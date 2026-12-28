@@ -380,22 +380,50 @@ func (c *Controller) processOutput(attempt uint64, line string) {
 		}
 
 	case EventError:
-		c.emitError(errors.New(event.Message))
-		// Only transition to Failed if this attempt is still in a connecting
-		// state. If its process has already exited and transitioned to
-		// Disconnected, there's no point in transitioning to Failed.
-		transitioning := func(current ConnectionState) bool {
-			return isCurrent(current) && current.IsTransitioning()
-		}
-		if err := c.transition(StateFailed, transitioning); err != nil {
-			c.emitError(fmt.Errorf("state transition failed: %w", err))
-		}
+		c.failAttempt(attempt, errors.New(event.Message))
+
+	case EventKeyPassphraseRequired:
+		c.failAttempt(attempt, ErrEncryptedClientKey)
+		// End of input makes openfortivpn give up on the key and exit.
+		c.closeStdin()
 
 	case EventAuthenticate:
 		if err := c.transition(StateAuthenticating, isCurrent); err != nil {
 			c.emitError(fmt.Errorf("state transition failed: %w", err))
 		}
 	}
+}
+
+// failAttempt reports err and moves the attempt to Failed if it is still
+// connecting. An attempt whose process has already exited stays Disconnected.
+func (c *Controller) failAttempt(attempt uint64, err error) {
+	c.emitError(err)
+
+	connecting := func(current ConnectionState) bool {
+		return c.attempt == attempt && current.IsTransitioning()
+	}
+	if err := c.transition(StateFailed, connecting); err != nil {
+		c.emitError(fmt.Errorf("state transition failed: %w", err))
+	}
+}
+
+// closeStdin closes the pipe to openfortivpn, if one is open.
+func (c *Controller) closeStdin() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closeStdinLocked()
+}
+
+// closeStdinLocked is closeStdin for callers already holding c.mu. Reaping the
+// process closes the pipe too, so finding it closed is not an error.
+func (c *Controller) closeStdinLocked() {
+	if c.stdin == nil {
+		return
+	}
+	if err := c.stdin.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+		slog.Warn("Failed to close stdin pipe", "error", err)
+	}
+	c.stdin = nil
 }
 
 // buildCommandArgs constructs the command-line arguments for openfortivpn.
@@ -649,6 +677,10 @@ func (c *Controller) SubmitOTP(otp string) error {
 	return nil
 }
 
+// ErrEncryptedClientKey reports a client key openfortivpn cannot open without a
+// passphrase, which the application has no way to supply.
+var ErrEncryptedClientKey = errors.New("the client key is protected by a passphrase, which is not supported; remove the passphrase from the key file and try again")
+
 // Scanner buffer sizing for openfortivpn output. The bufio.Scanner default
 // caps tokens at 64 KiB; a single longer line would error the scanner and
 // silently kill output processing for the rest of the connection, so the cap
@@ -766,12 +798,7 @@ func (c *Controller) handleProcessCompletion(attempt uint64, process Process, ou
 			c.process = nil
 			c.ctx = nil
 			c.cancel = nil
-			if c.stdin != nil {
-				if err := c.stdin.Close(); err != nil {
-					slog.Warn("Failed to close stdin pipe", "error", err)
-				}
-			}
-			c.stdin = nil
+			c.closeStdinLocked()
 		}
 		c.mu.Unlock()
 
@@ -802,16 +829,10 @@ func (c *Controller) reportDisconnected(attempt uint64) {
 	}
 }
 
-// Disconnect terminates the active VPN connection.
-// Returns an error if the process cannot be killed (e.g., user cancelled
-// the pkexec authentication dialog).
-//
-// Note: The context parameter is checked for pre-cancellation only (ctx.Err() at entry).
-// It is not used to timeout or cancel the actual disconnect operations (process kill).
-// This is intentional because disconnect operations should complete to ensure clean
-// termination of the VPN process. The context parameter is provided for API consistency
-// with the VPNController interface and to allow callers to skip disconnect if their
-// context is already cancelled before the operation begins.
+// Disconnect terminates the active VPN connection. If the process cannot be
+// killed (e.g. the user cancelled the pkexec dialog) it returns an error and
+// leaves the connection running, with its output still processed. ctx is only
+// checked on entry: once started, the termination always completes.
 func (c *Controller) Disconnect(ctx context.Context) error {
 	if !c.CanDisconnect() {
 		return fmt.Errorf("not connected: current state is %s", c.GetState())
@@ -827,23 +848,17 @@ func (c *Controller) Disconnect(ctx context.Context) error {
 	process := c.process
 	c.mu.Unlock()
 
-	// Cancel the context on every return path so its resources are always
-	// released and any goroutine waiting on it unblocks — including the early
-	// return below when Kill fails. Deferring runs it AFTER Kill: cancelling
-	// first would SIGKILL the child immediately (the process is launched with
-	// exec.CommandContext), defeating the graceful SIGTERM->grace->SIGKILL
-	// escalation and preventing openfortivpn from tearing the tunnel down
-	// cleanly. By the time cancel runs the process is already gone, so the
-	// context-driven kill is a harmless no-op.
-	if cancel != nil {
-		defer cancel()
-	}
-
-	// Kill the process first so it gets the graceful escalation (see Process.Kill).
+	// Kill before cancelling: the context belongs to exec.CommandContext, so
+	// cancelling first would SIGKILL the child and skip the graceful escalation
+	// (see Process.Kill).
 	if process != nil {
 		if err := process.Kill(); err != nil {
 			return fmt.Errorf("failed to kill VPN process: %w", err)
 		}
+	}
+
+	if cancel != nil {
+		cancel()
 	}
 
 	return nil

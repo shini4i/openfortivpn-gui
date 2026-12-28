@@ -3,6 +3,7 @@ package manager
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -406,6 +407,7 @@ type mockController struct {
 	connectCalls  int
 	state         vpn.ConnectionState
 	connectErr    error
+	disconnectErr error
 	otps          []string
 	otpErr        error
 	onStateChange func(old, new vpn.ConnectionState)
@@ -445,7 +447,7 @@ func (c *mockController) SubmitOTP(otp string) error {
 	c.otps = append(c.otps, otp)
 	return c.otpErr
 }
-func (c *mockController) Disconnect(_ context.Context) error { return nil }
+func (c *mockController) Disconnect(_ context.Context) error { return c.disconnectErr }
 func (c *mockController) OnStateChange(cb func(old, new vpn.ConnectionState)) {
 	c.onStateChange = cb
 }
@@ -572,6 +574,46 @@ func TestEventScoping_DisconnectedClearsActiveClient(t *testing.T) {
 	ctrl.onOutput("post-disconnect output")
 
 	assert.Empty(t, sender.sentTo("client-A"), "no private events after disconnect")
+}
+
+// TestEventScoping_FailureKeepsActiveClient verifies the initiator still gets
+// the output that follows a failure: openfortivpn reports one failure over
+// several lines, and the untrusted certificate's digest is on a later one.
+func TestEventScoping_FailureKeepsActiveClient(t *testing.T) {
+	ctrl := newMockController()
+	sender := newRecordingSender()
+	m := NewManagerWithController(ctrl, sender)
+
+	connectAs(t, m, "client-A")
+	ctrl.onStateChange(vpn.StateConnecting, vpn.StateFailed)
+	ctrl.onOutput("ERROR:      --trusted-cert 4daa8c5fe6c")
+	ctrl.onError(errors.New("--trusted-cert 4daa8c5fe6c"))
+
+	assert.Len(t, sender.sentTo("client-A"), 2)
+
+	var status protocol.StatusResult
+	resp := m.HandleRequest(&protocol.Request{ID: "1", Command: protocol.CommandStatus}, "client-A")
+	require.NoError(t, json.Unmarshal(resp.Result, &status))
+	assert.Empty(t, status.ConnectedProfileID, "a failed connection has no connected profile")
+}
+
+// TestHandleDisconnect_FailureKeepsActiveClient verifies a disconnect that did
+// not stop openfortivpn leaves the live connection's output with its initiator.
+func TestHandleDisconnect_FailureKeepsActiveClient(t *testing.T) {
+	ctrl := newMockController()
+	sender := newRecordingSender()
+	m := NewManagerWithController(ctrl, sender)
+
+	connectAs(t, m, "client-A")
+	ctrl.state = vpn.StateConnected
+	ctrl.disconnectErr = errors.New("failed to kill process group")
+
+	resp := m.HandleRequest(&protocol.Request{ID: "2", Command: protocol.CommandDisconnect}, "client-A")
+	require.False(t, resp.Success)
+	assert.Equal(t, protocol.ErrCodeDisconnectFailed, resp.Error.Code)
+
+	ctrl.onOutput("INFO:   still running")
+	assert.Len(t, sender.sentTo("client-A"), 1)
 }
 
 // TestEventScoping_ConnectErrorClearsActiveClient verifies a failed connect

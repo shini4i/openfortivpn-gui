@@ -1049,25 +1049,11 @@ func TestController_Disconnect_KillError(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, StateConnecting, ctrl.GetState())
 
-	// Wrap the real cancel func in a spy so we can assert the context is
-	// released even when Kill fails. Regression guard: Disconnect cancels via
-	// a deferred call so the early return on Kill error still runs it; dropping
-	// that would leak the context and the goroutines that hold it.
-	var cancelCalled bool
-	ctrl.mu.Lock()
-	realCancel := ctrl.cancel
-	ctrl.cancel = func() {
-		cancelCalled = true
-		realCancel()
-	}
-	ctrl.mu.Unlock()
-
 	// Now try to disconnect - should return the Kill error
 	err = ctrl.Disconnect(context.Background())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to kill VPN process")
 	assert.Contains(t, err.Error(), "authentication cancelled")
-	assert.True(t, cancelCalled, "cancel must run even when Kill fails, to release the context")
 }
 
 func TestController_ProcessCompletion_AutoDisconnect(t *testing.T) {
@@ -1932,4 +1918,32 @@ func TestController_Transition_ClearsAddressing(t *testing.T) {
 			assert.Empty(t, ctrl.GetInterface())
 		})
 	}
+}
+
+// unkillableProcess is a process whose termination the user declined.
+type unkillableProcess struct{ *fakeProcess }
+
+func (unkillableProcess) Kill() error { return errors.New("authentication cancelled") }
+
+// A declined disconnect leaves the process running, so its output must keep
+// driving the state: the tunnel can still come up.
+func TestController_DeclinedDisconnectKeepsReadingOutput(t *testing.T) {
+	process := newFakeProcess()
+	ctrl := NewController("/usr/bin/openfortivpn", WithExecutor(&fakeExecutor{
+		processes: []Process{unkillableProcess{process}},
+	}))
+	defer process.exit()
+
+	p := &profile.Profile{
+		ID: "550e8400-e29b-41d4-a716-446655440000", Name: "t", Host: "vpn.example.com",
+		Port: 443, AuthMethod: profile.AuthMethodSAML,
+	}
+	require.NoError(t, ctrl.Connect(context.Background(), p, nil))
+	require.Error(t, ctrl.Disconnect(context.Background()))
+
+	process.stdout.deliver("INFO:   Tunnel is up and running.")
+
+	assert.Eventually(t, func() bool {
+		return ctrl.GetState() == StateConnected
+	}, time.Second, 10*time.Millisecond)
 }

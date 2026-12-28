@@ -56,7 +56,7 @@ type Manager struct {
 
 	mu                 sync.RWMutex
 	connectedProfileID string
-	activeClientID     string // client that initiated the current connection
+	activeClientID     string // client that initiated the current or just failed connection
 }
 
 // NewManager creates a new VPN manager with a default controller.
@@ -319,10 +319,8 @@ func (m *Manager) handleDisconnect(req *protocol.Request) *protocol.Response {
 	}
 
 	if err := m.controller.Disconnect(context.Background()); err != nil {
-		// Clear connection tracking even on error - the connection may be
-		// effectively terminated even if the controller reports failure.
-		// This matches onStateChange cleanup behavior for edge cases.
-		m.clearActiveConnection()
+		// openfortivpn may still be running, so its output keeps its owner. If it
+		// did end, the Disconnected transition clears the tracking.
 		return protocol.NewErrorResponse(req.ID, protocol.ErrCodeDisconnectFailed, err.Error())
 	}
 
@@ -362,9 +360,9 @@ func (m *Manager) clearActiveConnection() {
 }
 
 // sendToActiveClient delivers an event only to the client that initiated the
-// current connection. If no connection is active the event is dropped:
-// openfortivpn output and error text can carry connection details (usernames,
-// gateway responses) that must not reach bystander clients on the socket.
+// current or just failed connection, and drops it if there is none: openfortivpn
+// output and error text can carry connection details (usernames, gateway
+// responses) that must not reach other clients.
 func (m *Manager) sendToActiveClient(event *protocol.Event) {
 	m.mu.RLock()
 	clientID := m.activeClientID
@@ -392,9 +390,15 @@ func (m *Manager) onStateChange(old, new vpn.ConnectionState) {
 	// to render the correct UI state.
 	m.sender.Broadcast(event)
 
-	// Clear connection tracking when disconnected
-	if new == vpn.StateDisconnected || new == vpn.StateFailed {
+	switch new {
+	case vpn.StateDisconnected:
 		m.clearActiveConnection()
+	case vpn.StateFailed:
+		// The active client stays: openfortivpn is still printing the rest of
+		// the failure. The next connection replaces it.
+		m.mu.Lock()
+		m.connectedProfileID = ""
+		m.mu.Unlock()
 	}
 }
 

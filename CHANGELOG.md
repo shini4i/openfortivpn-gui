@@ -18,6 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The status line now names the connected profile. It used to name whichever
   profile was selected, even while another one was connected.
+- When the gateway certificate is not trusted, the certificate digest is now
+  shown in helper mode too. Everything after the first error line used to be
+  lost.
+- A failed connection now shows one error dialog, instead of one for every line
+  openfortivpn prints.
+- Dismissing the authentication prompt on Disconnect no longer leaves the window
+  stuck on "Connecting" while the tunnel comes up.
+- Connecting with a passphrase-protected client key now fails with an
+  explanation, instead of hanging.
 
 ## [0.5.1] - 2026-12-27
 
