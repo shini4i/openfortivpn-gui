@@ -718,6 +718,7 @@ func TestMainWindow_ConnectionControlDuringReconnectWait(t *testing.T) {
 
 		var shown []string
 		w := &MainWindow{deps: &MainWindowDeps{VPNController: ctrl, ReconnectManager: mgr, Tray: tray}}
+		runInline(w)
 		w.presentError = func(_, message string) { shown = append(shown, message) }
 		return w, ctrl, mgr, &shown
 	}
@@ -780,6 +781,7 @@ func TestMainWindow_ConnectionControlWithoutReconnect(t *testing.T) {
 	t.Run("connected disconnects", func(t *testing.T) {
 		ctrl := &fakeController{state: vpn.StateConnected}
 		w := &MainWindow{deps: &MainWindowDeps{VPNController: ctrl}}
+		runInline(w)
 		w.presentError = func(string, string) {}
 
 		w.onConnectClicked()
@@ -888,6 +890,7 @@ func TestMainWindow_DisconnectAndAutoReconnect(t *testing.T) {
 
 			var shown []string
 			w := &MainWindow{deps: &MainWindowDeps{VPNController: ctrl, ReconnectManager: mgr}}
+			runInline(w)
 			w.presentError = func(_, message string) { shown = append(shown, message) }
 
 			w.disconnect()

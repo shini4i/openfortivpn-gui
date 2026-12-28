@@ -100,6 +100,14 @@ type MainWindow struct {
 	// without a running GTK main loop.
 	scheduleOnMain func(func())
 
+	// runInBackground runs a call that may block off the GTK main thread. It
+	// defaults to a new goroutine and is injectable like scheduleOnMain.
+	runInBackground func(func())
+
+	// disconnecting is set while a disconnect is in progress, so that a second
+	// request does not start another one. Used only on the GTK main thread.
+	disconnecting bool
+
 	// presentError shows an error dialog. It defaults to showErrorDialog and is
 	// injectable so tests can drive handlers that report failures without
 	// constructing GTK widgets.
@@ -122,8 +130,9 @@ type MainWindow struct {
 // NewMainWindow creates a new main window instance.
 func NewMainWindow(app *adw.Application, deps *MainWindowDeps) *MainWindow {
 	w := &MainWindow{
-		deps:           deps,
-		scheduleOnMain: func(fn func()) { glib.IdleAdd(fn) },
+		deps:            deps,
+		scheduleOnMain:  func(fn func()) { glib.IdleAdd(fn) },
+		runInBackground: func(fn func()) { go fn() },
 	}
 	w.presentError = w.showErrorDialog
 	w.presentVPNError = w.showVPNErrorDialog
@@ -201,7 +210,10 @@ func (w *MainWindow) createSidebarPage() *adw.NavigationPage {
 
 	addButton := gtk.NewButtonFromIconName("list-add-symbolic")
 	addButton.SetTooltipText("Add Profile")
-	addButton.ConnectClicked(w.onAddProfile)
+	addButton.ConnectClicked(func() {
+		w.onAddProfile()
+		w.showContentPage()
+	})
 	headerBar.PackStart(addButton)
 
 	// Menu button
@@ -292,6 +304,7 @@ func (w *MainWindow) createMainMenu() *gio.Menu {
 func (w *MainWindow) setupCallbacks() {
 	// Profile selection callback
 	w.profileList.OnProfileSelected(w.openProfile)
+	w.profileList.OnProfileActivated(w.showContentPage)
 
 	// Profile save callback - save changes when user clicks Save
 	w.profileEditor.OnSave(func(p *profile.Profile) error {
@@ -354,6 +367,10 @@ func (w *MainWindow) handleStateChange(oldState, newState vpn.ConnectionState) {
 		// Reset reconnect state on successful connection
 		if newState == vpn.StateConnected && w.deps.ReconnectManager != nil {
 			w.deps.ReconnectManager.OnConnectionSucceeded()
+			// The user has already asked for this tunnel to be stopped.
+			if w.disconnecting {
+				w.deps.ReconnectManager.SetUserDisconnect()
+			}
 		}
 
 		// Determine display state (may override to Reconnecting)
@@ -522,6 +539,12 @@ func (w *MainWindow) persistProfile(p *profile.Profile) error {
 		w.abandonReconnect()
 	}
 	return nil
+}
+
+// showContentPage brings the editor page forward in a narrow window, where only
+// one of the two pages is visible. In a wide window it changes nothing on screen.
+func (w *MainWindow) showContentPage() {
+	w.splitView.SetShowContent(true)
 }
 
 // openProfile shows the profile selected in the list. GTK also reports the
@@ -1023,15 +1046,39 @@ func (w *MainWindow) doConnect(p *profile.Profile, opts *vpn.ConnectOptions) {
 }
 
 // disconnect terminates the active VPN connection.
-// Sets userInitiatedDisconnect flag to prevent auto-reconnect.
+// Sets userInitiatedDisconnect flag to prevent auto-reconnect. It returns at
+// once: stopping openfortivpn can take seconds, or as long as the user needs to
+// answer an authentication prompt. Must run on the GTK main thread.
 func (w *MainWindow) disconnect() {
+	if w.disconnecting {
+		return
+	}
+	w.disconnecting = true
+
 	// Mark as user-initiated and cancel any pending reconnect
 	if w.deps.ReconnectManager != nil {
 		w.deps.ReconnectManager.SetUserDisconnect()
 		w.deps.ReconnectManager.Cancel()
 	}
 
-	if err := w.deps.VPNController.Disconnect(context.Background()); err != nil {
+	if w.connectButton != nil {
+		w.connectButton.SetLabel("Disconnecting…")
+		w.connectButton.SetSensitive(false)
+	}
+
+	w.runInBackground(func() {
+		err := w.deps.VPNController.Disconnect(context.Background())
+		w.scheduleOnMain(func() { w.finishDisconnect(err) })
+	})
+}
+
+// finishDisconnect makes the connect button usable again and reports a failed
+// disconnect. Must run on the GTK main thread.
+func (w *MainWindow) finishDisconnect(err error) {
+	w.disconnecting = false
+	w.updateConnectButton(w.deps.VPNController.GetState())
+
+	if err != nil {
 		// The tunnel is still up, so its next drop is not the user's doing.
 		if w.deps.ReconnectManager != nil {
 			w.deps.ReconnectManager.ClearUserDisconnect()
@@ -1062,13 +1109,11 @@ func (w *MainWindow) showContentTitle(p *profile.Profile) {
 	w.contentPage.SetTitle(contentTitle(p))
 }
 
-// updateConnectButton updates the connect button based on VPN state.
-//
-// Callers (handleStateChange, showActualState) already run on the GTK main
-// thread, so the button is mutated directly to keep it in sync with the rest
-// of the display update rather than deferring it to a separate idle cycle.
+// updateConnectButton updates the connect button based on VPN state. Must run on
+// the GTK main thread, so the button stays in step with the rest of the display.
 func (w *MainWindow) updateConnectButton(state vpn.ConnectionState) {
-	if w.connectButton == nil {
+	// finishDisconnect refreshes the button once the disconnect is over.
+	if w.connectButton == nil || w.disconnecting {
 		return
 	}
 
@@ -1157,9 +1202,9 @@ func (w *MainWindow) GetStatsDisplay() *StatsDisplay {
 
 // triggerConnect initiates a connection from external sources (e.g., system tray).
 // It uses the currently selected profile, and does nothing while a connection
-// is already up or in progress.
+// is already up, in progress or being stopped.
 func (w *MainWindow) triggerConnect() {
-	if !w.deps.VPNController.CanConnect() {
+	if w.disconnecting || !w.deps.VPNController.CanConnect() {
 		slog.Info("Ignoring connect request: a connection is already active",
 			"state", w.deps.VPNController.GetState())
 		return

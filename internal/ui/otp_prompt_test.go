@@ -23,6 +23,7 @@ func otpWindow() (w *MainWindow, c *fakeController, shown *[]*fakePrompt, answer
 		deps:         &MainWindowDeps{VPNController: c},
 		presentError: func(string, string) {},
 	}
+	runInline(w)
 	w.presentOTP = func(onResult func(OTPDialogResult)) otpPrompt {
 		*answer = onResult
 		p := &fakePrompt{}

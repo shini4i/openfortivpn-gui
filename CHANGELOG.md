@@ -39,6 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When a deleted profile's saved password cannot be removed from the keyring,
   the app now says so. A profile that cannot be deleted keeps its password.
 - Save stays available after a save fails, so it can be tried again.
+- The window no longer freezes while disconnecting.
+- Disconnecting while still connecting no longer triggers an auto-reconnect when
+  the tunnel comes up at the last moment.
+- In a narrow window, selecting or adding a profile now opens it. The editor and
+  the Connect button used to be unreachable there.
 
 ## [0.5.1] - 2026-12-27
 

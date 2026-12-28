@@ -26,8 +26,9 @@ type ProfileList struct {
 	connectedID string
 
 	// Callbacks
-	onSelected func(p *profile.Profile)
-	onDeleted  func(p *profile.Profile)
+	onSelected  func(p *profile.Profile)
+	onActivated func()
+	onDeleted   func(p *profile.Profile)
 }
 
 // profileRow holds the GTK row and associated profile data.
@@ -72,6 +73,12 @@ func (pl *ProfileList) setupWidget() {
 			if pl.onSelected != nil {
 				pl.onSelected(p)
 			}
+		}
+	})
+
+	pl.list.ConnectRowActivated(func(*gtk.ListBoxRow) {
+		if pl.onActivated != nil {
+			pl.onActivated()
 		}
 	})
 
@@ -248,6 +255,13 @@ func (pl *ProfileList) GetSelectedProfile() *profile.Profile {
 // OnProfileSelected registers a callback for when a profile is selected.
 func (pl *ProfileList) OnProfileSelected(callback func(p *profile.Profile)) {
 	pl.onSelected = callback
+}
+
+// OnProfileActivated registers a callback for when the user clicks a profile or
+// presses Enter on it, even if it is already selected. A selection made by the
+// app does not call it.
+func (pl *ProfileList) OnProfileActivated(callback func()) {
+	pl.onActivated = callback
 }
 
 // OnProfileDeleted registers a callback for when a profile delete is requested.
