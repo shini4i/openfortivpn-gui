@@ -339,7 +339,7 @@ func (t *TrayIcon) updateIcon() {
 		}
 	case vpn.StateConnecting, vpn.StateAuthenticating, vpn.StateReconnecting:
 		icon = t.iconConnecting
-		tooltip = "OpenFortiVPN GUI - Connecting..."
+		tooltip = "OpenFortiVPN GUI - Connecting…"
 	default:
 		icon = t.iconDisconnected
 		tooltip = "OpenFortiVPN GUI - Disconnected"
@@ -368,11 +368,11 @@ func (t *TrayIcon) updateMenu() {
 			statusText = fmt.Sprintf("Status: Connected to %s", profileName)
 		}
 	case vpn.StateConnecting:
-		statusText = "Status: Connecting..."
+		statusText = "Status: Connecting…"
 	case vpn.StateAuthenticating:
-		statusText = "Status: Authenticating..."
+		statusText = "Status: Authenticating…"
 	case vpn.StateReconnecting:
-		statusText = "Status: Reconnecting..."
+		statusText = "Status: Reconnecting…"
 	case vpn.StateFailed:
 		statusText = "Status: Connection Failed"
 	default:

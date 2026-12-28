@@ -33,53 +33,52 @@ func NewStatsDisplay() *StatsDisplay {
 }
 
 // setupWidget creates the stats display UI.
-// Layout: ↓ 5.2 KiB/s  ↑ 1.1 KiB/s  │  Session: ↓ 125 MiB  ↑ 32 MiB  │  1h 23m
+// Layout: ↓ 5.2 KiB/s  ↑ 1.1 KiB/s  │  Session  ↓ 125 MiB  ↑ 32 MiB  │  1h 23m
 func (sd *StatsDisplay) setupWidget() {
-	sd.widget = gtk.NewBox(gtk.OrientationHorizontal, 8)
+	sd.widget = gtk.NewBox(gtk.OrientationHorizontal, 12)
 	sd.widget.SetHAlign(gtk.AlignCenter)
-	sd.widget.SetMarginTop(4)
-	sd.widget.SetMarginBottom(4)
+	sd.widget.SetMarginTop(0)
+	sd.widget.SetMarginBottom(8)
 	sd.widget.SetVisible(false) // Hidden by default
 
 	// Download rate
 	sd.rxRateLabel = gtk.NewLabel("↓ 0 B/s")
-	sd.rxRateLabel.SetOpacity(dimmedOpacity)
+	sd.rxRateLabel.AddCSSClass("numeric")
 	sd.widget.Append(sd.rxRateLabel)
 
 	// Upload rate
 	sd.txRateLabel = gtk.NewLabel("↑ 0 B/s")
-	sd.txRateLabel.SetOpacity(dimmedOpacity)
+	sd.txRateLabel.AddCSSClass("numeric")
 	sd.widget.Append(sd.txRateLabel)
 
 	// Separator
 	sep1 := gtk.NewSeparator(gtk.OrientationVertical)
-	sep1.SetMarginStart(4)
-	sep1.SetMarginEnd(4)
 	sd.widget.Append(sep1)
 
 	// Session label
-	sessionLabel := gtk.NewLabel("Session:")
+	sessionLabel := gtk.NewLabel("Session")
 	sessionLabel.SetOpacity(dimmedOpacity)
 	sd.widget.Append(sessionLabel)
 
 	// Session download total
 	sd.rxTotalLabel = gtk.NewLabel("↓ 0 B")
+	sd.rxTotalLabel.AddCSSClass("numeric")
 	sd.rxTotalLabel.SetOpacity(dimmedOpacity)
 	sd.widget.Append(sd.rxTotalLabel)
 
 	// Session upload total
 	sd.txTotalLabel = gtk.NewLabel("↑ 0 B")
+	sd.txTotalLabel.AddCSSClass("numeric")
 	sd.txTotalLabel.SetOpacity(dimmedOpacity)
 	sd.widget.Append(sd.txTotalLabel)
 
 	// Separator
 	sep2 := gtk.NewSeparator(gtk.OrientationVertical)
-	sep2.SetMarginStart(4)
-	sep2.SetMarginEnd(4)
 	sd.widget.Append(sep2)
 
 	// Duration
 	sd.durationLabel = gtk.NewLabel("0s")
+	sd.durationLabel.AddCSSClass("numeric")
 	sd.durationLabel.SetOpacity(dimmedOpacity)
 	sd.widget.Append(sd.durationLabel)
 }

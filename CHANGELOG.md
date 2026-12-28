@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The profile list marks the connected profile with a shield, instead of
+  showing the same icon on every profile.
+- The profile editor is titled after the selected profile, and its Save and
+  Forget buttons no longer compete with Connect.
+
+### Fixed
+
+- The status line now names the connected profile. It used to name whichever
+  profile was selected, even while another one was connected.
+
 ## [0.5.1] - 2026-12-27
 
 ### Fixed

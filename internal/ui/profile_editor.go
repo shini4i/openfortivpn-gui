@@ -74,8 +74,6 @@ func (pe *ProfileEditor) setupWidget() {
 
 	// Profile info group
 	profileGroup := adw.NewPreferencesGroup()
-	profileGroup.SetTitle("Profile")
-	profileGroup.SetDescription("Profile name and description")
 
 	pe.nameRow = adw.NewEntryRow()
 	pe.nameRow.SetTitle("Name")
@@ -92,10 +90,9 @@ func (pe *ProfileEditor) setupWidget() {
 	// Connection settings group
 	connectionGroup := adw.NewPreferencesGroup()
 	connectionGroup.SetTitle("Connection")
-	connectionGroup.SetDescription("VPN server connection settings")
 
 	pe.hostRow = adw.NewEntryRow()
-	pe.hostRow.SetTitle("Server Host")
+	pe.hostRow.SetTitle("Server host")
 	pe.hostRow.SetInputPurpose(gtk.InputPurposeURL)
 	pe.hostRow.ConnectChanged(pe.markDirty)
 	connectionGroup.Add(pe.hostRow)
@@ -116,7 +113,6 @@ func (pe *ProfileEditor) setupWidget() {
 	// Authentication settings group
 	authGroup := adw.NewPreferencesGroup()
 	authGroup.SetTitle("Authentication")
-	authGroup.SetDescription("How to authenticate with the VPN server")
 
 	// Auth method combo
 	pe.authMethodRow = adw.NewComboRow()
@@ -132,7 +128,7 @@ func (pe *ProfileEditor) setupWidget() {
 	// Two-factor toggle. Only relevant for password authentication, where the
 	// server additionally requires a one-time token prompted at connect time.
 	pe.otpRow = adw.NewSwitchRow()
-	pe.otpRow.SetTitle("Require one-time password (2FA)")
+	pe.otpRow.SetTitle("Require One-Time Password")
 	pe.otpRow.SetSubtitle("Prompt for a 2FA token when connecting")
 	pe.otpRow.NotifyProperty("active", pe.markDirty)
 	authGroup.Add(pe.otpRow)
@@ -148,7 +144,6 @@ func (pe *ProfileEditor) setupWidget() {
 	pe.savedPasswordRow.SetTitle("Saved Password")
 	pe.savedPasswordRow.SetSubtitle("Remove the password stored in the system keyring")
 	pe.forgetPasswordButton = gtk.NewButtonWithLabel("Forget")
-	pe.forgetPasswordButton.AddCSSClass("destructive-action")
 	pe.forgetPasswordButton.SetVAlign(gtk.AlignCenter)
 	pe.forgetPasswordButton.ConnectClicked(pe.onForgetPasswordClicked)
 	pe.savedPasswordRow.AddSuffix(pe.forgetPasswordButton)
@@ -159,16 +154,15 @@ func (pe *ProfileEditor) setupWidget() {
 	// Certificate settings group
 	pe.certGroup = adw.NewPreferencesGroup()
 	pe.certGroup.SetTitle("Certificate Authentication")
-	pe.certGroup.SetDescription("Client certificate and key paths")
 
 	pe.clientCertRow = adw.NewEntryRow()
-	pe.clientCertRow.SetTitle("Client Certificate")
+	pe.clientCertRow.SetTitle("Client certificate path")
 	pe.clientCertRow.SetInputPurpose(gtk.InputPurposeURL)
 	pe.clientCertRow.ConnectChanged(pe.markDirty)
 	pe.certGroup.Add(pe.clientCertRow)
 
 	pe.clientKeyRow = adw.NewEntryRow()
-	pe.clientKeyRow.SetTitle("Client Key")
+	pe.clientKeyRow.SetTitle("Client key path")
 	pe.clientKeyRow.SetInputPurpose(gtk.InputPurposeURL)
 	pe.clientKeyRow.ConnectChanged(pe.markDirty)
 	pe.certGroup.Add(pe.clientKeyRow)
@@ -178,10 +172,9 @@ func (pe *ProfileEditor) setupWidget() {
 	// Advanced settings group
 	advancedGroup := adw.NewPreferencesGroup()
 	advancedGroup.SetTitle("Advanced")
-	advancedGroup.SetDescription("Additional connection options")
 
 	pe.trustedCertRow = adw.NewEntryRow()
-	pe.trustedCertRow.SetTitle("Trusted Certificate")
+	pe.trustedCertRow.SetTitle("Trusted certificate")
 	pe.trustedCertRow.SetInputPurpose(gtk.InputPurposeURL)
 	pe.trustedCertRow.ConnectChanged(pe.markDirty)
 	advancedGroup.Add(pe.trustedCertRow)
@@ -230,8 +223,6 @@ func (pe *ProfileEditor) setupWidget() {
 	buttonBox.SetMarginBottom(16)
 
 	pe.saveButton = gtk.NewButtonWithLabel("Save")
-	pe.saveButton.AddCSSClass("suggested-action")
-	pe.saveButton.AddCSSClass("pill")
 	pe.saveButton.SetSensitive(false)
 	pe.saveButton.ConnectClicked(pe.onSaveClicked)
 	buttonBox.Append(pe.saveButton)

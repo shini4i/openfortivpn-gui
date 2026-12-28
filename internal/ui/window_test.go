@@ -762,7 +762,7 @@ func TestMainWindow_ConnectionControlWithoutReconnect(t *testing.T) {
 
 		// connect() bails out on the missing selection, which proves the
 		// connect path ran without needing GTK widgets.
-		assert.Equal(t, []string{"Please select a profile to connect."}, shown)
+		assert.Equal(t, []string{"Select a profile to connect."}, shown)
 		assert.Zero(t, ctrl.disconnects)
 	})
 
@@ -980,4 +980,126 @@ func TestMainWindow_ReconnectGaveUp(t *testing.T) {
 
 	assert.Equal(t, []string{"password not available in keyring"}, shown)
 	assert.Equal(t, vpn.StateDisconnected, trayState(tray))
+}
+
+// TestTrackAttempt_StatusNamesTheConnectingProfile asserts the status names the
+// profile being connected, not the one selected in the sidebar.
+func TestTrackAttempt_StatusNamesTheConnectingProfile(t *testing.T) {
+	w := &MainWindow{
+		deps:            &MainWindowDeps{},
+		statusDisplay:   &StatusDisplay{}, // redraws are only queued, never run here
+		selectedProfile: &profile.Profile{ID: "b", Name: "Staging lab"},
+	}
+
+	w.trackAttempt(&profile.Profile{ID: "a", Name: "Office"})
+
+	assert.Equal(t, "Office", w.statusDisplay.profileName)
+}
+
+// TestConnectedProfileID asserts a profile is marked in the sidebar only while
+// its own tunnel is up, whatever the selection is.
+func TestConnectedProfileID(t *testing.T) {
+	office := &profile.Profile{ID: "a"}
+	other := &profile.Profile{ID: "b"}
+
+	tests := []struct {
+		name       string
+		state      vpn.ConnectionState
+		connecting *profile.Profile
+		want       string
+	}{
+		{"connected", vpn.StateConnected, office, "a"},
+		{"still connecting", vpn.StateConnecting, office, ""},
+		{"reconnecting", vpn.StateReconnecting, office, ""},
+		{"disconnected", vpn.StateDisconnected, office, ""},
+		{"tunnel of an unknown profile", vpn.StateConnected, nil, ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := &MainWindow{connectingProfile: tt.connecting, selectedProfile: other}
+			assert.Equal(t, tt.want, w.connectedProfileID(tt.state))
+		})
+	}
+}
+
+// TestContentTitle covers the title shown above the profile editor.
+func TestContentTitle(t *testing.T) {
+	assert.Equal(t, "Office", contentTitle(&profile.Profile{Name: "Office"}))
+	assert.Equal(t, "New Profile", contentTitle(&profile.Profile{}))
+	assert.Equal(t, "No Profile", contentTitle(nil))
+}
+
+// TestHandleStateChange_MarksTheConnectedProfile asserts the sidebar mark
+// follows the tunnel: set when it comes up, cleared when it goes down.
+func TestHandleStateChange_MarksTheConnectedProfile(t *testing.T) {
+	w := &MainWindow{
+		deps:              &MainWindowDeps{},
+		scheduleOnMain:    func(fn func()) { fn() },
+		statusDisplay:     &StatusDisplay{}, // redraws are only queued, never run here
+		statsDisplay:      &StatsDisplay{},
+		profileList:       &ProfileList{},
+		connectingProfile: &profile.Profile{ID: "a"},
+		selectedProfile:   &profile.Profile{ID: "b"},
+	}
+
+	w.handleStateChange(vpn.StateAuthenticating, vpn.StateConnected)
+	assert.Equal(t, "a", w.profileList.connectedID)
+
+	w.handleStateChange(vpn.StateConnected, vpn.StateDisconnected)
+	assert.Empty(t, w.profileList.connectedID)
+}
+
+// TestPersistProfile_RenameReachesTheStatus asserts renaming a profile updates
+// the status only when the status describes that profile's connection.
+func TestPersistProfile_RenameReachesTheStatus(t *testing.T) {
+	for id, want := range map[string]string{"a": "Renamed", "b": "Office"} {
+		t.Run(id, func(t *testing.T) {
+			w := &MainWindow{
+				deps:              &MainWindowDeps{ProfileStore: &fakeProfileStore{}, KeyringStore: &fakeKeyring{}},
+				profileList:       &ProfileList{},
+				statusDisplay:     &StatusDisplay{profileName: "Office"}, // redraws are only queued
+				connectingProfile: &profile.Profile{ID: "a", Name: "Office"},
+				showSavedProfile:  func(*profile.Profile, bool) {},
+			}
+
+			assert.NoError(t, w.persistProfile(&profile.Profile{ID: id, Name: "Renamed"}))
+
+			assert.Equal(t, want, w.statusDisplay.profileName)
+		})
+	}
+}
+
+// TestDoConnect_RefusalClearsTheStatusName asserts a refused connect does not
+// leave its profile named beside a tunnel that was already up.
+func TestDoConnect_RefusalClearsTheStatusName(t *testing.T) {
+	w := &MainWindow{
+		deps: &MainWindowDeps{VPNController: &fakeController{
+			state: vpn.StateConnected, connectErr: errors.New("already connected"),
+		}},
+		logDialog:     &LogDialog{},
+		statusDisplay: &StatusDisplay{}, // redraws are only queued
+		presentError:  func(string, string) {},
+	}
+
+	w.doConnect(&profile.Profile{Name: "Office"}, &vpn.ConnectOptions{})
+
+	assert.Empty(t, w.statusDisplay.profileName)
+}
+
+// TestTrackAttempt_StatusUsesTheCurrentName asserts an automatic reconnect,
+// which retries the profile as it was when connected, shows its latest name.
+func TestTrackAttempt_StatusUsesTheCurrentName(t *testing.T) {
+	renamed := &profile.Profile{ID: "a", Name: "Renamed"}
+	stored := &profile.Profile{ID: "a", Name: "Office"}
+	w := &MainWindow{
+		deps:          &MainWindowDeps{},
+		statusDisplay: &StatusDisplay{}, // redraws are only queued
+		profileList:   &ProfileList{profileMap: map[string]*profileRow{"a": {profile: renamed}}},
+	}
+
+	w.trackAttempt(stored)
+
+	assert.Equal(t, "Renamed", w.statusDisplay.profileName)
+	assert.Same(t, stored, w.connectingProfile, "the attempt keeps the settings it started with")
 }

@@ -52,6 +52,7 @@ type MainWindow struct {
 	// UI components
 	toastOverlay  *adw.ToastOverlay
 	splitView     *adw.NavigationSplitView
+	contentPage   *adw.NavigationPage
 	profileList   *ProfileList
 	profileEditor *ProfileEditor
 	statusDisplay *StatusDisplay
@@ -65,7 +66,7 @@ type MainWindow struct {
 	// connectingProfile is the profile whose connection is in flight or up. It
 	// identifies whose stored password to discard when the gateway rejects the
 	// credentials, since error events carry no profile of their own, and which
-	// profile the tray and notifications name.
+	// profile the tray, notifications, status display and sidebar report.
 	connectingProfile *profile.Profile
 	// otpDialog is the open 2FA prompt, nil when none is showing.
 	otpDialog otpPrompt
@@ -160,8 +161,8 @@ func (w *MainWindow) setupLayout() {
 	w.profileEditor = NewProfileEditor()
 	w.statusDisplay = NewStatusDisplay()
 	w.statsDisplay = NewStatsDisplay()
-	contentPage := w.createContentPage()
-	w.splitView.SetContent(contentPage)
+	w.contentPage = w.createContentPage()
+	w.splitView.SetContent(w.contentPage)
 
 	// Set up adaptive behavior
 	w.splitView.SetMinSidebarWidth(250)
@@ -256,7 +257,7 @@ func (w *MainWindow) createContentPage() *adw.NavigationPage {
 	toolbarView.SetContent(contentBox)
 
 	// Create navigation page
-	page := adw.NewNavigationPage(toolbarView, "Profile")
+	page := adw.NewNavigationPage(toolbarView, contentTitle(nil))
 	page.SetTag("content")
 
 	return page
@@ -280,7 +281,7 @@ func (w *MainWindow) setupCallbacks() {
 	w.profileList.OnProfileSelected(func(p *profile.Profile) {
 		w.selectedProfile = p
 		w.profileEditor.SetProfile(p)
-		w.updateStatusForProfile(p)
+		w.showContentTitle(p)
 		// Update tray to show which profile will be connected. While a
 		// connection is in flight the tray names that profile instead.
 		if w.deps.Tray != nil && p != nil && w.connectingProfile == nil {
@@ -362,6 +363,11 @@ func (w *MainWindow) handleStateChange(oldState, newState vpn.ConnectionState) {
 		// Update connect button state
 		w.updateConnectButton(displayState)
 
+		// Mark the connected profile in the sidebar
+		if w.profileList != nil {
+			w.profileList.SetConnected(w.connectedProfileID(displayState))
+		}
+
 		// Update tray. Read after the release: once the connection ends, the
 		// tray's Connect item names the profile Connect would now use.
 		if w.deps.Tray != nil {
@@ -441,6 +447,16 @@ func (w *MainWindow) activeProfileName() string {
 	return ""
 }
 
+// connectedProfileID returns the ID of the profile whose tunnel is up in the
+// given state. Empty when no tunnel is up, or when its profile is unknown
+// because it was already up when the window was created.
+func (w *MainWindow) connectedProfileID(state vpn.ConnectionState) string {
+	if state != vpn.StateConnected || w.connectingProfile == nil {
+		return ""
+	}
+	return w.connectingProfile.ID
+}
+
 // releaseConnectingProfile forgets the in-flight profile once its attempt has
 // finished, so a late credential error cannot discard the stored password of
 // whichever profile is connecting by then. The controller emits a failure's
@@ -493,6 +509,10 @@ func (w *MainWindow) persistProfile(p *profile.Profile) error {
 	}
 	w.showSavedProfile(p, isNew)
 	w.selectedProfile = p
+	w.showContentTitle(p)
+	if w.connectingProfile != nil && w.connectingProfile.ID == p.ID {
+		w.showStatusProfile(p.Name)
+	}
 	return nil
 }
 
@@ -646,13 +666,14 @@ func (w *MainWindow) onAddProfile() {
 	w.selectedProfile = newProfile
 	w.profileEditor.SetProfile(newProfile)
 	w.profileEditor.MarkNewProfile()
+	w.showContentTitle(newProfile)
 }
 
 // onDeleteProfile handles profile deletion.
 func (w *MainWindow) onDeleteProfile(p *profile.Profile) {
 	w.confirmDestructive(
 		"Delete Profile?",
-		"Are you sure you want to delete the profile \""+p.Name+"\"? This action cannot be undone.",
+		"\""+p.Name+"\" and its saved password will be deleted. This cannot be undone.",
 		"delete", "Delete",
 		func() { w.performDeleteProfile(p) },
 	)
@@ -695,8 +716,7 @@ func (w *MainWindow) performDeleteProfile(p *profile.Profile) {
 	if w.selectedProfile != nil && w.selectedProfile.ID == p.ID {
 		w.selectedProfile = nil
 		w.profileEditor.SetProfile(nil)
-		// Clear profile name from status display and tray
-		w.statusDisplay.SetProfileInfo("")
+		w.showContentTitle(nil)
 		if w.deps.Tray != nil {
 			w.deps.Tray.SetProfileName("")
 		}
@@ -764,7 +784,7 @@ func (w *MainWindow) onConnectClicked() {
 // connect initiates a VPN connection with the selected profile.
 func (w *MainWindow) connect() {
 	if w.selectedProfile == nil {
-		w.showError("No Profile Selected", "Please select a profile to connect.")
+		w.showError("No Profile Selected", "Select a profile to connect.")
 		return
 	}
 
@@ -909,12 +929,30 @@ func (w *MainWindow) showOTPPrompt(onResult func(OTPDialogResult)) otpPrompt {
 	return dialog
 }
 
-// trackAttempt records whose credentials a new attempt uses and forgets what
-// the previous one asked for. Every path that starts a connection calls it.
+// trackAttempt records whose credentials a new attempt uses, names that profile
+// in the status display and forgets what the previous attempt asked for.
+// Every path that starts a connection calls it.
 func (w *MainWindow) trackAttempt(p *profile.Profile) {
 	w.closeOTPDialog()
 	w.otpRequested = false
 	w.connectingProfile = p
+
+	// A reconnect passes the profile as it was when connected, so its name may be out of date.
+	name := p.Name
+	if w.profileList != nil {
+		if current := w.profileList.GetProfileByID(p.ID); current != nil {
+			name = current.Name
+		}
+	}
+	w.showStatusProfile(name)
+}
+
+// showStatusProfile names the profile whose connection the status display
+// describes. Must run on the GTK main thread.
+func (w *MainWindow) showStatusProfile(name string) {
+	if w.statusDisplay != nil {
+		w.statusDisplay.SetProfileName(name)
+	}
 }
 
 // closeOTPDialog dismisses a prompt whose connection attempt is over.
@@ -952,6 +990,7 @@ func (w *MainWindow) doConnect(p *profile.Profile, opts *vpn.ConnectOptions) {
 	if err := w.deps.VPNController.Connect(ctx, p, opts); err != nil {
 		// A refused connect may raise no terminal state to release the profile.
 		w.connectingProfile = nil
+		w.showStatusProfile("")
 		w.showError("Connection Error", err.Error())
 	}
 }
@@ -974,13 +1013,26 @@ func (w *MainWindow) disconnect() {
 	}
 }
 
-// updateStatusForProfile updates the status display for the selected profile.
-func (w *MainWindow) updateStatusForProfile(p *profile.Profile) {
-	if p == nil {
-		w.statusDisplay.SetProfileInfo("")
+// contentTitle returns the title of the editor page for profile p, which is nil
+// when no profile is selected.
+func contentTitle(p *profile.Profile) string {
+	switch {
+	case p == nil:
+		return "No Profile"
+	case p.Name == "":
+		return "New Profile"
+	default:
+		return p.Name
+	}
+}
+
+// showContentTitle titles the editor page after profile p. Must run on the GTK
+// main thread.
+func (w *MainWindow) showContentTitle(p *profile.Profile) {
+	if w.contentPage == nil {
 		return
 	}
-	w.statusDisplay.SetProfileInfo(p.Name)
+	w.contentPage.SetTitle(contentTitle(p))
 }
 
 // updateConnectButton updates the connect button based on VPN state.
