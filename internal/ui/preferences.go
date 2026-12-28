@@ -46,7 +46,6 @@ func (pw *PreferencesWindow) setupWindow(parent *MainWindow) {
 	// Behavior group
 	behaviorGroup := adw.NewPreferencesGroup()
 	behaviorGroup.SetTitle("Behavior")
-	behaviorGroup.SetDescription("Configure application behavior")
 
 	// Notifications switch
 	pw.notificationsSwitch = adw.NewSwitchRow()

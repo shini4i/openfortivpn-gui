@@ -41,7 +41,7 @@ func (od *OTPDialog) setupDialog() {
 
 	// Create OTP entry
 	od.otpEntry = adw.NewEntryRow()
-	od.otpEntry.SetTitle("One-Time Password")
+	od.otpEntry.SetTitle("One-time password")
 	// Free-form input: tokens may be alphanumeric, not just digits.
 	od.otpEntry.SetInputPurpose(gtk.InputPurposeFreeForm)
 	// Enter activates Submit; YubiKeys send it after typing the token.

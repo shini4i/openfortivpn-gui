@@ -20,6 +20,9 @@ type ProfileList struct {
 	profiles   []*profile.Profile
 	profileMap map[string]*profileRow
 
+	// connectedID is the profile whose tunnel is up, empty when there is none.
+	connectedID string
+
 	// Callbacks
 	onSelected func(p *profile.Profile)
 	onDeleted  func(p *profile.Profile)
@@ -31,6 +34,7 @@ type profileRow struct {
 	profile       *profile.Profile
 	titleLabel    *gtk.Label
 	subtitleLabel *gtk.Label
+	connectedIcon *gtk.Image
 }
 
 // NewProfileList creates a new profile list widget.
@@ -51,6 +55,7 @@ func (pl *ProfileList) setupWidget() {
 	// Create list box
 	pl.list = gtk.NewListBox()
 	pl.list.SetSelectionMode(gtk.SelectionSingle)
+	pl.list.AddCSSClass("navigation-sidebar")
 
 	// Handle selection changes
 	pl.list.ConnectRowSelected(func(row *gtk.ListBoxRow) {
@@ -134,15 +139,9 @@ func (pl *ProfileList) addProfileRow(p *profile.Profile) {
 	hbox := gtk.NewBox(gtk.OrientationHorizontal, 12)
 	hbox.SetMarginTop(8)
 	hbox.SetMarginBottom(8)
-	hbox.SetMarginStart(12)
-	hbox.SetMarginEnd(12)
+	hbox.SetMarginStart(4)
 
-	// VPN icon (prefix)
-	icon := gtk.NewImageFromIconName("network-vpn-symbolic")
-	icon.SetVAlign(gtk.AlignCenter)
-	hbox.Append(icon)
-
-	// Vertical box for title and subtitle (center, expands)
+	// Vertical box for title and subtitle (expands)
 	textBox := gtk.NewBox(gtk.OrientationVertical, 2)
 	textBox.SetVAlign(gtk.AlignCenter)
 	textBox.SetHExpand(true)
@@ -167,10 +166,18 @@ func (pl *ProfileList) addProfileRow(p *profile.Profile) {
 
 	hbox.Append(textBox)
 
+	// Shield marking the profile whose tunnel is up
+	connectedIcon := gtk.NewImageFromIconName("network-vpn-symbolic")
+	connectedIcon.AddCSSClass("success")
+	connectedIcon.SetTooltipText("Connected")
+	connectedIcon.SetVisible(p.ID == pl.connectedID)
+	hbox.Append(connectedIcon)
+
 	// Delete button (suffix)
 	deleteButton := gtk.NewButtonFromIconName("edit-delete-symbolic")
 	deleteButton.SetVAlign(gtk.AlignCenter)
 	deleteButton.AddCSSClass("flat")
+	deleteButton.SetOpacity(dimmedOpacity)
 	deleteButton.SetTooltipText("Delete Profile")
 
 	// Capture the profile for the closure. UpdateProfile refreshes the entry in
@@ -193,9 +200,19 @@ func (pl *ProfileList) addProfileRow(p *profile.Profile) {
 		profile:       p,
 		titleLabel:    titleLabel,
 		subtitleLabel: subtitleLabel,
+		connectedIcon: connectedIcon,
 	}
 
 	pl.list.Append(row)
+}
+
+// SetConnected marks the profile with the given ID as the one whose tunnel is
+// up. An empty ID clears the mark. Must be called on the GTK main thread.
+func (pl *ProfileList) SetConnected(id string) {
+	pl.connectedID = id
+	for rowID, pr := range pl.profileMap {
+		pr.connectedIcon.SetVisible(rowID == id)
+	}
 }
 
 // SelectProfile selects the profile with the given ID.
