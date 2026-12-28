@@ -34,6 +34,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   deleted profile.
 - After the app is restarted while a tunnel is up in helper mode, the tunnel is
   shown under its profile and reconnects if it drops.
+- Deleting a profile, or clicking the one already open, no longer discards
+  unsaved changes.
+- When a deleted profile's saved password cannot be removed from the keyring,
+  the app now says so. A profile that cannot be deleted keeps its password.
+- Save stays available after a save fails, so it can be tried again.
 
 ## [0.5.1] - 2026-12-27
 

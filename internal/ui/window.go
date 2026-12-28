@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -290,22 +291,15 @@ func (w *MainWindow) createMainMenu() *gio.Menu {
 // setupCallbacks registers callbacks for VPN controller events.
 func (w *MainWindow) setupCallbacks() {
 	// Profile selection callback
-	w.profileList.OnProfileSelected(func(p *profile.Profile) {
-		w.selectedProfile = p
-		w.profileEditor.SetProfile(p)
-		w.showContentTitle(p)
-		// Update tray to show which profile will be connected. While a
-		// connection is in flight the tray names that profile instead.
-		if w.deps.Tray != nil && p != nil && w.connectingProfile == nil {
-			w.deps.Tray.SetProfileName(p.Name)
-		}
-	})
+	w.profileList.OnProfileSelected(w.openProfile)
 
 	// Profile save callback - save changes when user clicks Save
-	w.profileEditor.OnSave(func(p *profile.Profile) {
-		if err := w.persistProfile(p); err != nil {
+	w.profileEditor.OnSave(func(p *profile.Profile) error {
+		err := w.persistProfile(p)
+		if err != nil {
 			w.showError("Error Saving Profile", err.Error())
 		}
+		return err
 	})
 
 	// Profile deletion callback
@@ -530,6 +524,23 @@ func (w *MainWindow) persistProfile(p *profile.Profile) error {
 	return nil
 }
 
+// openProfile shows the profile selected in the list. GTK also reports the
+// selected row again, for example when it regains focus after another row is
+// removed. The editor then keeps its unsaved changes.
+func (w *MainWindow) openProfile(p *profile.Profile) {
+	reselected := w.selectedProfile != nil && w.selectedProfile.ID == p.ID
+	w.selectedProfile = p
+	if !reselected {
+		w.profileEditor.SetProfile(p)
+	}
+	w.showContentTitle(p)
+	// Update tray to show which profile will be connected. While a
+	// connection is in flight the tray names that profile instead.
+	if w.deps.Tray != nil && w.connectingProfile == nil {
+		w.deps.Tray.SetProfileName(p.Name)
+	}
+}
+
 // refreshProfileList is the default showSavedProfile. A new profile reloads
 // the list and selects it; a tracked one only has its row updated.
 func (w *MainWindow) refreshProfileList(p *profile.Profile, isNew bool) {
@@ -713,34 +724,39 @@ func (w *MainWindow) confirmDestructive(heading, body, responseID, responseLabel
 	dialog.Present(w.window)
 }
 
-// performDeleteProfile actually deletes the profile after confirmation.
+// performDeleteProfile deletes the profile after confirmation, then its saved
+// password. Another profile open in the editor keeps its unsaved changes.
 func (w *MainWindow) performDeleteProfile(p *profile.Profile) {
-	// Delete password from keyring
-	if err := w.deps.KeyringStore.Delete(p.ID); err != nil {
-		slog.Warn("Failed to delete password from keyring", "error", err, "profile_id", p.ID)
-	}
-
-	// Delete profile
-	if err := w.deps.ProfileStore.Delete(p.ID); err != nil {
+	if err := w.deps.ProfileStore.Delete(p.ID); err != nil && !errors.Is(err, profile.ErrStoreNotFound) {
 		w.showError("Error Deleting Profile", err.Error())
 		return
+	}
+
+	if err := w.deps.KeyringStore.Delete(p.ID); err != nil {
+		slog.Warn("Failed to delete password from keyring", "error", err, "profile_id", p.ID)
+		// Without password authentication there is most likely nothing left behind.
+		if p.AuthMethod.NeedsPassword() {
+			w.showError("Saved Password Not Removed",
+				"The profile was deleted, but its password may still be in the system keyring: "+err.Error())
+		}
 	}
 
 	if rm := w.deps.ReconnectManager; rm != nil && rm.ForgetProfile(p.ID) {
 		w.abandonReconnect()
 	}
 
-	// Clear selection if this was the selected profile
-	if w.selectedProfile != nil && w.selectedProfile.ID == p.ID {
-		w.selectedProfile = nil
-		w.profileEditor.SetProfile(nil)
-		w.showContentTitle(nil)
-		if w.deps.Tray != nil {
-			w.deps.Tray.SetProfileName("")
-		}
+	if w.selectedProfile == nil || w.selectedProfile.ID != p.ID {
+		w.profileList.RemoveProfile(p.ID)
+		return
 	}
 
-	// Refresh the list
+	// The open profile is gone, so clear the editor and select another one.
+	w.selectedProfile = nil
+	w.profileEditor.SetProfile(nil)
+	w.showContentTitle(nil)
+	if w.deps.Tray != nil {
+		w.deps.Tray.SetProfileName("")
+	}
 	w.loadProfiles()
 }
 

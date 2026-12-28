@@ -46,7 +46,7 @@ type ProfileEditor struct {
 	populating bool // True when populating fields to prevent false dirty state
 
 	// Callbacks
-	onSave           func(p *profile.Profile)
+	onSave           func(p *profile.Profile) error
 	onForgetPassword func(p *profile.Profile)
 }
 
@@ -324,8 +324,18 @@ func (pe *ProfileEditor) markDirty() {
 // onSaveClicked is called when the Save button is clicked.
 func (pe *ProfileEditor) onSaveClicked() {
 	if pe.onSave != nil && pe.currentProfile != nil {
-		pe.onSave(pe.GetProfile())
-		pe.isDirty = false
+		pe.save(pe.GetProfile())
+	}
+}
+
+// save hands p to the save callback. The Save button stays enabled when that
+// fails, so the user can try again.
+func (pe *ProfileEditor) save(p *profile.Profile) {
+	if err := pe.onSave(p); err != nil {
+		return
+	}
+	pe.isDirty = false
+	if pe.saveButton != nil {
 		pe.saveButton.SetSensitive(false)
 	}
 }
@@ -503,8 +513,9 @@ func (pe *ProfileEditor) setFieldsEnabled(enabled bool) {
 	pe.saveButton.SetSensitive(enabled && pe.isDirty)
 }
 
-// OnSave registers a callback for when the profile is saved.
-func (pe *ProfileEditor) OnSave(callback func(p *profile.Profile)) {
+// OnSave registers the callback that saves the profile. It reports its own
+// failures to the user; the returned error only tells the editor to stay dirty.
+func (pe *ProfileEditor) OnSave(callback func(p *profile.Profile) error) {
 	pe.onSave = callback
 }
 

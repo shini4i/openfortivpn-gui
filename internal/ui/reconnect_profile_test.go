@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -17,8 +16,7 @@ func newReconnectWindow(state vpn.ConnectionState, connected *profile.Profile) *
 	rm := reconnect.NewManager(reconnect.Config{MaxAttempts: 3, DelaySeconds: 60}, func(func()) {})
 	rm.StoreConnectedProfile(connected)
 	w := &MainWindow{deps: &MainWindowDeps{
-		// Listing fails so that a delete stops before it rebuilds the GTK list.
-		ProfileStore:     &fakeProfileStore{listErr: errors.New("not listed")},
+		ProfileStore:     &fakeProfileStore{},
 		KeyringStore:     &fakeKeyring{},
 		VPNController:    &fakeController{state: state},
 		ReconnectManager: rm,

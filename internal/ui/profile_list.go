@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"slices"
+
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
@@ -280,6 +282,26 @@ func (pl *ProfileList) UpdateProfile(p *profile.Profile) {
 		// persist the pre-edit values, reverting the saved change.
 		pl.syncProfileInSlice(p)
 	}
+}
+
+// RemoveProfile removes the row of the profile with the given ID and leaves the
+// selection alone. Unknown IDs are ignored.
+func (pl *ProfileList) RemoveProfile(id string) {
+	if pr := pl.untrack(id); pr != nil {
+		pl.list.Remove(pr.row)
+	}
+}
+
+// untrack drops the profile with the given ID from the list's bookkeeping and
+// returns its row, or nil when the list does not track it.
+func (pl *ProfileList) untrack(id string) *profileRow {
+	pr := pl.profileMap[id]
+	if pr == nil {
+		return nil
+	}
+	delete(pl.profileMap, id)
+	pl.profiles = slices.DeleteFunc(pl.profiles, func(p *profile.Profile) bool { return p.ID == id })
+	return pr
 }
 
 // syncProfileInSlice replaces the entry in pl.profiles whose ID matches p with
