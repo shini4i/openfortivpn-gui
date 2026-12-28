@@ -1086,3 +1086,20 @@ func TestDoConnect_RefusalClearsTheStatusName(t *testing.T) {
 
 	assert.Empty(t, w.statusDisplay.profileName)
 }
+
+// TestTrackAttempt_StatusUsesTheCurrentName asserts an automatic reconnect,
+// which retries the profile as it was when connected, shows its latest name.
+func TestTrackAttempt_StatusUsesTheCurrentName(t *testing.T) {
+	renamed := &profile.Profile{ID: "a", Name: "Renamed"}
+	stored := &profile.Profile{ID: "a", Name: "Office"}
+	w := &MainWindow{
+		deps:          &MainWindowDeps{},
+		statusDisplay: &StatusDisplay{}, // redraws are only queued
+		profileList:   &ProfileList{profileMap: map[string]*profileRow{"a": {profile: renamed}}},
+	}
+
+	w.trackAttempt(stored)
+
+	assert.Equal(t, "Renamed", w.statusDisplay.profileName)
+	assert.Same(t, stored, w.connectingProfile, "the attempt keeps the settings it started with")
+}

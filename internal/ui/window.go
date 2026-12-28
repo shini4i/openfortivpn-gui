@@ -936,7 +936,15 @@ func (w *MainWindow) trackAttempt(p *profile.Profile) {
 	w.closeOTPDialog()
 	w.otpRequested = false
 	w.connectingProfile = p
-	w.showStatusProfile(p.Name)
+
+	// A reconnect passes the profile as it was when connected, so its name may be out of date.
+	name := p.Name
+	if w.profileList != nil {
+		if current := w.profileList.GetProfileByID(p.ID); current != nil {
+			name = current.Name
+		}
+	}
+	w.showStatusProfile(name)
 }
 
 // showStatusProfile names the profile whose connection the status display
