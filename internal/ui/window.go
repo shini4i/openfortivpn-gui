@@ -39,6 +39,9 @@ type MainWindowDeps struct {
 	Notifier         *Notifier
 	StatsCollector   *stats.Collector
 	ReconnectManager *reconnect.Manager
+	// InitialProfileID names the profile of a tunnel the helper daemon already
+	// had up when the application started. Empty when there was none.
+	InitialProfileID string
 	// Ctx is the application-level context for VPN operations.
 	// When cancelled, ongoing VPN connections should be terminated.
 	Ctx context.Context
@@ -442,10 +445,9 @@ func (w *MainWindow) countConnection(newState vpn.ConnectionState) {
 	}
 }
 
-// activeProfileName names the profile the tray and notifications should
-// report: the one being connected, falling back to the sidebar selection when
-// no connection was started from this window (a tunnel the helper daemon
-// already had up at startup). Empty when there is neither.
+// activeProfileName names the profile the tray and notifications should report:
+// the one connecting or connected, else the sidebar selection (also used for an
+// existing tunnel whose profile could not be loaded). Empty when there is neither.
 func (w *MainWindow) activeProfileName() string {
 	if w.connectingProfile != nil {
 		return w.connectingProfile.Name
@@ -457,8 +459,7 @@ func (w *MainWindow) activeProfileName() string {
 }
 
 // connectedProfileID returns the ID of the profile whose tunnel is up in the
-// given state. Empty when no tunnel is up, or when its profile is unknown
-// because it was already up when the window was created.
+// given state. Empty when no tunnel is up, or when its profile is unknown.
 func (w *MainWindow) connectedProfileID(state vpn.ConnectionState) string {
 	if state != vpn.StateConnected || w.connectingProfile == nil {
 		return ""
@@ -507,10 +508,10 @@ func (w *MainWindow) discardRejectedPassword(err error) {
 		"profile_id", profileID)
 }
 
-// persistProfile saves p, shows it in the profile list and makes it the
-// selected profile. Every path that saves the editor's form goes through here,
-// so a profile saved for the first time is always added to the list. On error,
-// p is not shown in the list and selectedProfile is left untouched.
+// persistProfile saves p, shows it in the list and selects it. Every save of the
+// editor form goes through here. A pending reconnect of p uses the saved values,
+// or is abandoned if p can no longer reconnect on its own. On error, neither the
+// list nor selectedProfile changes.
 func (w *MainWindow) persistProfile(p *profile.Profile) error {
 	isNew, err := w.saveProfile(p)
 	if err != nil {
@@ -521,6 +522,10 @@ func (w *MainWindow) persistProfile(p *profile.Profile) error {
 	w.showContentTitle(p)
 	if w.connectingProfile != nil && w.connectingProfile.ID == p.ID {
 		w.showStatusProfile(p.Name)
+	}
+	canReconnect := p.AutoReconnect && p.AuthMethod != profile.AuthMethodOTP
+	if rm := w.deps.ReconnectManager; rm != nil && rm.UpdateProfile(p) && !canReconnect {
+		w.abandonReconnect()
 	}
 	return nil
 }
@@ -719,6 +724,10 @@ func (w *MainWindow) performDeleteProfile(p *profile.Profile) {
 	if err := w.deps.ProfileStore.Delete(p.ID); err != nil {
 		w.showError("Error Deleting Profile", err.Error())
 		return
+	}
+
+	if rm := w.deps.ReconnectManager; rm != nil && rm.ForgetProfile(p.ID) {
+		w.abandonReconnect()
 	}
 
 	// Clear selection if this was the selected profile
@@ -946,15 +955,7 @@ func (w *MainWindow) trackAttempt(p *profile.Profile) {
 	w.otpRequested = false
 	w.connectingProfile = p
 	w.vpnErrors = nil
-
-	// A reconnect passes the profile as it was when connected, so its name may be out of date.
-	name := p.Name
-	if w.profileList != nil {
-		if current := w.profileList.GetProfileByID(p.ID); current != nil {
-			name = current.Name
-		}
-	}
-	w.showStatusProfile(name)
+	w.showStatusProfile(p.Name)
 }
 
 // showStatusProfile names the profile whose connection the status display
@@ -1139,8 +1140,14 @@ func (w *MainWindow) GetStatsDisplay() *StatsDisplay {
 }
 
 // triggerConnect initiates a connection from external sources (e.g., system tray).
-// It uses the currently selected profile.
+// It uses the currently selected profile, and does nothing while a connection
+// is already up or in progress.
 func (w *MainWindow) triggerConnect() {
+	if !w.deps.VPNController.CanConnect() {
+		slog.Info("Ignoring connect request: a connection is already active",
+			"state", w.deps.VPNController.GetState())
+		return
+	}
 	w.connect()
 }
 
@@ -1169,6 +1176,16 @@ func (w *MainWindow) reconnectWaiting() bool {
 func (w *MainWindow) stopReconnect() {
 	w.deps.ReconnectManager.Cancel()
 	w.showActualState()
+}
+
+// abandonReconnect ends a reconnect sequence whose profile was deleted or can
+// no longer reconnect on its own. An attempt already in flight is left to finish.
+func (w *MainWindow) abandonReconnect() {
+	if w.reconnectWaiting() {
+		w.stopReconnect()
+		return
+	}
+	w.deps.ReconnectManager.Cancel()
 }
 
 // handleReconnectGaveUp marshals reconnectGaveUp onto the main thread, dropping
@@ -1203,6 +1220,9 @@ func (w *MainWindow) showInitialState() {
 		state = vpn.StateDisconnected
 	}
 	w.showState(state)
+	if !state.IsTerminal() {
+		w.adoptInitialProfile()
+	}
 
 	if state != vpn.StateConnected {
 		return
@@ -1212,6 +1232,33 @@ func (w *MainWindow) showInitialState() {
 	}
 	if w.statsDisplay != nil {
 		w.showStats()
+	}
+}
+
+// adoptInitialProfile makes the profile of an existing tunnel the active one,
+// so the tunnel is shown under its name and reconnected if it drops. The tunnel
+// stays unnamed when its profile is unknown or no longer stored.
+func (w *MainWindow) adoptInitialProfile() {
+	if w.deps.InitialProfileID == "" {
+		return
+	}
+	p, err := w.deps.ProfileStore.Load(w.deps.InitialProfileID)
+	if err != nil {
+		slog.Warn("Cannot load the profile of the existing tunnel",
+			"profile_id", w.deps.InitialProfileID, "error", err)
+		return
+	}
+
+	w.connectingProfile = p
+	w.showStatusProfile(p.Name)
+	if w.profileList != nil {
+		w.profileList.SetConnected(w.connectedProfileID(w.deps.VPNController.GetState()))
+	}
+	if w.deps.Tray != nil {
+		w.deps.Tray.SetProfileName(p.Name)
+	}
+	if w.deps.ReconnectManager != nil {
+		w.deps.ReconnectManager.StoreConnectedProfile(p)
 	}
 }
 

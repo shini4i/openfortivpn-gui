@@ -27,6 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stuck on "Connecting" while the tunnel comes up.
 - Connecting with a passphrase-protected client key now fails with an
   explanation, instead of hanging.
+- Auto-connect at startup and Connect in the tray menu no longer show an error
+  when a tunnel is already up.
+- Auto-reconnect now follows changes made after connecting. It uses the saved
+  settings, stops when Auto Reconnect is turned off, and no longer redials a
+  deleted profile.
+- After the app is restarted while a tunnel is up in helper mode, the tunnel is
+  shown under its profile and reconnects if it drops.
 
 ## [0.5.1] - 2026-12-27
 

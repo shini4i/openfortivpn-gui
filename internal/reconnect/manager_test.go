@@ -896,3 +896,61 @@ func TestManager_PerformReconnect_IgnoresCancelledSequence(t *testing.T) {
 
 	assert.Zero(t, m.GetAttemptCount())
 }
+
+func TestManager_UpdateProfile(t *testing.T) {
+	connected := &profile.Profile{ID: "a", AutoReconnect: true, AuthMethod: profile.AuthMethodCertificate}
+
+	t.Run("a saved edit applies to the next drop", func(t *testing.T) {
+		m := NewManager(DefaultConfig(), nil)
+		m.StoreConnectedProfile(connected)
+
+		assert.True(t, m.UpdateProfile(&profile.Profile{ID: "a", AutoReconnect: false}))
+
+		assert.False(t, m.ShouldReconnect(vpn.StateConnected, vpn.StateDisconnected))
+	})
+
+	t.Run("a waiting reconnect uses the saved edit", func(t *testing.T) {
+		var used *profile.Profile
+		m := NewManager(Config{MaxAttempts: 3, DelaySeconds: 60}, nil)
+		m.SetConnectFunc(func(_ context.Context, p *profile.Profile, _ string) error {
+			used = p
+			return nil
+		})
+		m.StoreConnectedProfile(connected)
+		m.StartReconnect()
+		defer m.Cancel()
+
+		edited := *connected
+		edited.Host = "new.example.com"
+		assert.True(t, m.UpdateProfile(&edited))
+		m.performReconnect()
+
+		assert.Equal(t, &edited, used)
+	})
+
+	t.Run("another profile is ignored", func(t *testing.T) {
+		m := NewManager(DefaultConfig(), nil)
+		m.StoreConnectedProfile(connected)
+
+		assert.False(t, m.UpdateProfile(&profile.Profile{ID: "b", AutoReconnect: false}))
+
+		assert.True(t, m.ShouldReconnect(vpn.StateConnected, vpn.StateDisconnected))
+	})
+
+	t.Run("nothing connected yet", func(t *testing.T) {
+		assert.False(t, NewManager(DefaultConfig(), nil).UpdateProfile(connected))
+	})
+}
+
+func TestManager_ForgetProfile(t *testing.T) {
+	connected := &profile.Profile{ID: "a", AutoReconnect: true, AuthMethod: profile.AuthMethodCertificate}
+	m := NewManager(DefaultConfig(), nil)
+	m.StoreConnectedProfile(connected)
+
+	assert.False(t, m.ForgetProfile("b"))
+	assert.True(t, m.ShouldReconnect(vpn.StateConnected, vpn.StateDisconnected))
+
+	assert.True(t, m.ForgetProfile("a"))
+	assert.False(t, m.ShouldReconnect(vpn.StateConnected, vpn.StateDisconnected))
+	assert.False(t, m.ForgetProfile("a"), "already forgotten")
+}

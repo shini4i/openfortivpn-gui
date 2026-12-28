@@ -45,6 +45,8 @@ type HelperClient struct {
 	state         vpn.ConnectionState
 	assignedIP    string
 	interfaceName string
+	// profileID is the profile the daemon reported at the last status handshake.
+	profileID     string
 	onStateChange func(old, new vpn.ConnectionState)
 	onOutput      func(line string)
 	onEvent       func(event *vpn.OutputEvent)
@@ -273,6 +275,7 @@ func (c *HelperClient) syncState() error {
 	// addressing is not trusted to be empty in a terminal state.
 	c.mu.Lock()
 	c.state = vpn.ConnectionState(status.State)
+	c.profileID = status.ConnectedProfileID
 	live := !c.state.IsTerminal()
 	if live {
 		c.assignedIP = status.AssignedIP
@@ -288,6 +291,14 @@ func (c *HelperClient) syncState() error {
 	}
 
 	return nil
+}
+
+// InitialProfileID returns the profile of the tunnel the daemon already had up
+// when this client connected, or an empty string if there was none.
+func (c *HelperClient) InitialProfileID() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.profileID
 }
 
 func (c *HelperClient) sendRequest(ctx context.Context, cmd protocol.Command, params any) (*protocol.Response, error) {

@@ -547,12 +547,19 @@ type fakeProfileStore struct {
 	saved     []string
 	saveErr   error
 	deleteErr error
+	loaded    *profile.Profile // returned by Load, which fails when it is nil
+	listErr   error
 }
 
-func (f *fakeProfileStore) Load(string) (*profile.Profile, error) { return nil, nil }
-func (f *fakeProfileStore) List() (*profile.ListResult, error)    { return nil, nil }
-func (f *fakeProfileStore) Exists(string) (bool, error)           { return false, nil }
-func (f *fakeProfileStore) Delete(string) error                   { return f.deleteErr }
+func (f *fakeProfileStore) Load(string) (*profile.Profile, error) {
+	if f.loaded == nil {
+		return nil, errors.New("profile not found")
+	}
+	return f.loaded, nil
+}
+func (f *fakeProfileStore) List() (*profile.ListResult, error) { return nil, f.listErr }
+func (f *fakeProfileStore) Exists(string) (bool, error)        { return false, nil }
+func (f *fakeProfileStore) Delete(string) error                { return f.deleteErr }
 
 func (f *fakeProfileStore) Save(p *profile.Profile) error {
 	if f.saveErr != nil {
@@ -1089,21 +1096,4 @@ func TestDoConnect_RefusalClearsTheStatusName(t *testing.T) {
 	w.doConnect(&profile.Profile{Name: "Office"}, &vpn.ConnectOptions{})
 
 	assert.Empty(t, w.statusDisplay.profileName)
-}
-
-// TestTrackAttempt_StatusUsesTheCurrentName asserts an automatic reconnect,
-// which retries the profile as it was when connected, shows its latest name.
-func TestTrackAttempt_StatusUsesTheCurrentName(t *testing.T) {
-	renamed := &profile.Profile{ID: "a", Name: "Renamed"}
-	stored := &profile.Profile{ID: "a", Name: "Office"}
-	w := &MainWindow{
-		deps:          &MainWindowDeps{},
-		statusDisplay: &StatusDisplay{}, // redraws are only queued
-		profileList:   &ProfileList{profileMap: map[string]*profileRow{"a": {profile: renamed}}},
-	}
-
-	w.trackAttempt(stored)
-
-	assert.Equal(t, "Renamed", w.statusDisplay.profileName)
-	assert.Same(t, stored, w.connectingProfile, "the attempt keeps the settings it started with")
 }

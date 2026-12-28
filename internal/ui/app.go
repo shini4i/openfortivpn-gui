@@ -45,6 +45,10 @@ type App struct {
 	// usingHelper indicates if we're using the helper daemon (for proper cleanup)
 	usingHelper bool
 
+	// initialProfileID names the profile of a tunnel the helper daemon already
+	// had up at startup, empty when there was none.
+	initialProfileID string
+
 	// Notification manager
 	notifier *Notifier
 
@@ -109,6 +113,7 @@ func NewApp(cfg *AppConfig) (*App, error) {
 	// Initialize VPN controller - prefer helper daemon if available
 	var vpnController vpn.VPNController
 	var usingHelper bool
+	var initialProfileID string
 
 	if client.IsHelperAvailable() {
 		helperClient, err := client.NewHelperClient()
@@ -127,6 +132,7 @@ func NewApp(cfg *AppConfig) (*App, error) {
 			}
 			vpnController = helperClient
 			usingHelper = true
+			initialProfileID = helperClient.InitialProfileID()
 		}
 	} else {
 		slog.Info("Helper daemon not available, using pkexec mode (password prompts required)")
@@ -137,14 +143,15 @@ func NewApp(cfg *AppConfig) (*App, error) {
 	statsCollector := stats.NewCollector(0) // Use default poll interval
 
 	app := &App{
-		configManager:  configManager,
-		profileStore:   profileStore,
-		keyringStore:   keyringStore,
-		vpnController:  vpnController,
-		usingHelper:    usingHelper,
-		statsCollector: statsCollector,
-		ctx:            ctx,
-		ctxCancel:      cancel,
+		configManager:    configManager,
+		profileStore:     profileStore,
+		keyringStore:     keyringStore,
+		vpnController:    vpnController,
+		usingHelper:      usingHelper,
+		initialProfileID: initialProfileID,
+		statsCollector:   statsCollector,
+		ctx:              ctx,
+		ctxCancel:        cancel,
 	}
 
 	return app, nil
@@ -577,6 +584,7 @@ func (a *App) ensureWindow() {
 			Notifier:         a.notifier,
 			StatsCollector:   a.statsCollector,
 			ReconnectManager: reconnectManager,
+			InitialProfileID: a.initialProfileID,
 			Ctx:              a.ctx,
 		})
 
