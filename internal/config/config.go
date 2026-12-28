@@ -80,6 +80,9 @@ func (p *Paths) EnsurePaths() error {
 	return nil
 }
 
+// errMalformed is returned by Load for a file that is not a valid configuration.
+var errMalformed = errors.New("malformed config file")
+
 // Load reads the configuration from disk.
 func Load(path string) (*Config, error) {
 	// #nosec G304 -- path is from GetPaths() using XDG config directory
@@ -93,7 +96,7 @@ func Load(path string) (*Config, error) {
 
 	cfg := DefaultConfig()
 	if err := json.Unmarshal(data, cfg); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
+		return nil, fmt.Errorf("%w: %w", errMalformed, err)
 	}
 
 	if problems := cfg.resetInvalidFields(); len(problems) > 0 {
@@ -175,10 +178,14 @@ type Manager struct {
 	paths  *Paths       // Immutable after construction
 	config *Config      // Protected by mu
 	mu     sync.RWMutex // Protects config only
+
+	malformed bool // The file could not be parsed; immutable after construction
 }
 
 // NewManager creates a new configuration manager.
-// It ensures all necessary directories exist and loads the configuration.
+// It ensures all necessary directories exist and loads the configuration. For a
+// malformed file it uses the defaults and leaves the file alone, because this also
+// runs in a second launch that only activates the running app.
 func NewManager() (*Manager, error) {
 	paths, err := GetPaths()
 	if err != nil {
@@ -190,13 +197,18 @@ func NewManager() (*Manager, error) {
 	}
 
 	cfg, err := Load(paths.ConfigFile)
-	if err != nil {
+	malformed := errors.Is(err, errMalformed)
+	if malformed {
+		slog.Warn("Using default settings", "error", err)
+		cfg = DefaultConfig()
+	} else if err != nil {
 		return nil, fmt.Errorf("failed to load config: %w", err)
 	}
 
 	return &Manager{
-		paths:  paths,
-		config: cfg,
+		paths:     paths,
+		config:    cfg,
+		malformed: malformed,
 	}, nil
 }
 
@@ -208,6 +220,26 @@ func (m *Manager) GetConfig() *Config {
 	// Return a copy to prevent race conditions on the config fields
 	cfg := *m.config
 	return &cfg
+}
+
+// SetAsideMalformedFile renames a config file NewManager could not parse, so that
+// saving does not overwrite it. Files renamed earlier are kept. It returns the new
+// path, or an empty string when the file was fine. Call it once, before any save.
+func (m *Manager) SetAsideMalformedFile() (string, error) {
+	if !m.malformed {
+		return "", nil
+	}
+	// Reserves an unused name for the rename to replace.
+	reserved, err := os.CreateTemp(m.paths.ConfigDir, filepath.Base(m.paths.ConfigFile)+".invalid-*")
+	if err != nil {
+		return "", fmt.Errorf("failed to set aside malformed config: %w", err)
+	}
+	_ = reserved.Close()
+	if err := os.Rename(m.paths.ConfigFile, reserved.Name()); err != nil {
+		_ = os.Remove(reserved.Name())
+		return "", fmt.Errorf("failed to set aside malformed config: %w", err)
+	}
+	return reserved.Name(), nil
 }
 
 // GetProfilesPath returns the path to the profiles directory.

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -39,6 +40,11 @@ type MainWindowDeps struct {
 	Notifier         *Notifier
 	StatsCollector   *stats.Collector
 	ReconnectManager *reconnect.Manager
+	// InitialProfileID names the profile of a tunnel the helper daemon already
+	// had up when the application started. Empty when there was none.
+	InitialProfileID string
+	// InitialConnectedSince is when that tunnel came up. Zero when it is unknown.
+	InitialConnectedSince time.Time
 	// Ctx is the application-level context for VPN operations.
 	// When cancelled, ongoing VPN connections should be terminated.
 	Ctx context.Context
@@ -59,6 +65,8 @@ type MainWindow struct {
 	statsDisplay  *StatsDisplay
 	connectButton *gtk.Button
 	logDialog     *LogDialog
+	// unreadableProfiles tells the user about profile files missing from the list.
+	unreadableProfiles *unreadableProfilesBanner
 
 	// State
 	selectedProfile *profile.Profile
@@ -84,6 +92,10 @@ type MainWindow struct {
 	// connection has begun in between.
 	connection connectionCounter
 
+	// vpnErrors is the report of the current attempt's errors, nil until the
+	// first one.
+	vpnErrors *vpnErrorReport
+
 	// Callbacks
 	onProfileConnecting func(profileID string)
 
@@ -92,10 +104,22 @@ type MainWindow struct {
 	// without a running GTK main loop.
 	scheduleOnMain func(func())
 
+	// runInBackground runs a call that may block off the GTK main thread. It
+	// defaults to a new goroutine and is injectable like scheduleOnMain.
+	runInBackground func(func())
+
+	// disconnecting is set while a disconnect is in progress, so that a second
+	// request does not start another one. Used only on the GTK main thread.
+	disconnecting bool
+
 	// presentError shows an error dialog. It defaults to showErrorDialog and is
 	// injectable so tests can drive handlers that report failures without
 	// constructing GTK widgets.
 	presentError func(title, message string)
+
+	// presentVPNError opens the dialog that collects one attempt's errors. It
+	// defaults to showVPNErrorDialog and is injectable like presentError.
+	presentVPNError func(message string, onDismissed func()) vpnErrorDialog
 
 	// presentToast shows a transient confirmation. It defaults to showToast and
 	// is injectable for the same reason as presentError.
@@ -110,10 +134,12 @@ type MainWindow struct {
 // NewMainWindow creates a new main window instance.
 func NewMainWindow(app *adw.Application, deps *MainWindowDeps) *MainWindow {
 	w := &MainWindow{
-		deps:           deps,
-		scheduleOnMain: func(fn func()) { glib.IdleAdd(fn) },
+		deps:            deps,
+		scheduleOnMain:  func(fn func()) { glib.IdleAdd(fn) },
+		runInBackground: func(fn func()) { go fn() },
 	}
 	w.presentError = w.showErrorDialog
+	w.presentVPNError = w.showVPNErrorDialog
 	w.presentOTP = w.showOTPPrompt
 	w.presentToast = w.showToast
 	w.showSavedProfile = w.refreshProfileList
@@ -188,7 +214,10 @@ func (w *MainWindow) createSidebarPage() *adw.NavigationPage {
 
 	addButton := gtk.NewButtonFromIconName("list-add-symbolic")
 	addButton.SetTooltipText("Add Profile")
-	addButton.ConnectClicked(w.onAddProfile)
+	addButton.ConnectClicked(func() {
+		w.onAddProfile()
+		w.showContentPage()
+	})
 	headerBar.PackStart(addButton)
 
 	// Menu button
@@ -200,6 +229,8 @@ func (w *MainWindow) createSidebarPage() *adw.NavigationPage {
 	// Toolbar view for sidebar
 	toolbarView := adw.NewToolbarView()
 	toolbarView.AddTopBar(headerBar)
+	w.unreadableProfiles = newUnreadableProfilesBanner(w)
+	toolbarView.AddTopBar(w.unreadableProfiles.banner)
 	toolbarView.SetContent(w.profileList.Widget())
 
 	// Create navigation page
@@ -278,22 +309,16 @@ func (w *MainWindow) createMainMenu() *gio.Menu {
 // setupCallbacks registers callbacks for VPN controller events.
 func (w *MainWindow) setupCallbacks() {
 	// Profile selection callback
-	w.profileList.OnProfileSelected(func(p *profile.Profile) {
-		w.selectedProfile = p
-		w.profileEditor.SetProfile(p)
-		w.showContentTitle(p)
-		// Update tray to show which profile will be connected. While a
-		// connection is in flight the tray names that profile instead.
-		if w.deps.Tray != nil && p != nil && w.connectingProfile == nil {
-			w.deps.Tray.SetProfileName(p.Name)
-		}
-	})
+	w.profileList.OnProfileSelected(w.openProfile)
+	w.profileList.OnProfileActivated(w.showContentPage)
 
 	// Profile save callback - save changes when user clicks Save
-	w.profileEditor.OnSave(func(p *profile.Profile) {
-		if err := w.persistProfile(p); err != nil {
+	w.profileEditor.OnSave(func(p *profile.Profile) error {
+		err := w.persistProfile(p)
+		if err != nil {
 			w.showError("Error Saving Profile", err.Error())
 		}
+		return err
 	})
 
 	// Profile deletion callback
@@ -348,6 +373,10 @@ func (w *MainWindow) handleStateChange(oldState, newState vpn.ConnectionState) {
 		// Reset reconnect state on successful connection
 		if newState == vpn.StateConnected && w.deps.ReconnectManager != nil {
 			w.deps.ReconnectManager.OnConnectionSucceeded()
+			// The user has already asked for this tunnel to be stopped.
+			if w.disconnecting {
+				w.deps.ReconnectManager.SetUserDisconnect()
+			}
 		}
 
 		// Determine display state (may override to Reconnecting)
@@ -398,7 +427,7 @@ func (w *MainWindow) handleStateChange(oldState, newState vpn.ConnectionState) {
 		// to ensure proper cleanup during reconnects and avoid carrying stale baseline data
 		switch newState {
 		case vpn.StateConnected:
-			w.showStats()
+			w.showStats(time.Time{})
 		case vpn.StateDisconnected, vpn.StateFailed:
 			w.statsDisplay.SetVisible(false)
 			w.stopStatsCollector()
@@ -409,7 +438,7 @@ func (w *MainWindow) handleStateChange(oldState, newState vpn.ConnectionState) {
 // handleError reports a VPN error to the user.
 //
 // Errors are emitted on the controller's output-processing goroutine.
-// presentError constructs and presents a GTK dialog, which is not thread-safe,
+// presentVPNError constructs and presents a GTK dialog, which is not thread-safe,
 // so the work is marshaled onto the main thread via scheduleOnMain.
 func (w *MainWindow) handleError(err error) {
 	connection := w.connection.current()
@@ -419,7 +448,7 @@ func (w *MainWindow) handleError(err error) {
 			return
 		}
 		w.discardRejectedPassword(err)
-		w.showError("VPN Error", err.Error())
+		w.reportVPNError(err.Error())
 	})
 }
 
@@ -433,10 +462,9 @@ func (w *MainWindow) countConnection(newState vpn.ConnectionState) {
 	}
 }
 
-// activeProfileName names the profile the tray and notifications should
-// report: the one being connected, falling back to the sidebar selection when
-// no connection was started from this window (a tunnel the helper daemon
-// already had up at startup). Empty when there is neither.
+// activeProfileName names the profile the tray and notifications should report:
+// the one connecting or connected, else the sidebar selection (also used for an
+// existing tunnel whose profile could not be loaded). Empty when there is neither.
 func (w *MainWindow) activeProfileName() string {
 	if w.connectingProfile != nil {
 		return w.connectingProfile.Name
@@ -448,8 +476,7 @@ func (w *MainWindow) activeProfileName() string {
 }
 
 // connectedProfileID returns the ID of the profile whose tunnel is up in the
-// given state. Empty when no tunnel is up, or when its profile is unknown
-// because it was already up when the window was created.
+// given state. Empty when no tunnel is up, or when its profile is unknown.
 func (w *MainWindow) connectedProfileID(state vpn.ConnectionState) string {
 	if state != vpn.StateConnected || w.connectingProfile == nil {
 		return ""
@@ -498,10 +525,10 @@ func (w *MainWindow) discardRejectedPassword(err error) {
 		"profile_id", profileID)
 }
 
-// persistProfile saves p, shows it in the profile list and makes it the
-// selected profile. Every path that saves the editor's form goes through here,
-// so a profile saved for the first time is always added to the list. On error,
-// p is not shown in the list and selectedProfile is left untouched.
+// persistProfile saves p, shows it in the list and selects it. Every save of the
+// editor form goes through here. A pending reconnect of p uses the saved values,
+// or is abandoned if p can no longer reconnect on its own. On error, neither the
+// list nor selectedProfile changes.
 func (w *MainWindow) persistProfile(p *profile.Profile) error {
 	isNew, err := w.saveProfile(p)
 	if err != nil {
@@ -513,7 +540,34 @@ func (w *MainWindow) persistProfile(p *profile.Profile) error {
 	if w.connectingProfile != nil && w.connectingProfile.ID == p.ID {
 		w.showStatusProfile(p.Name)
 	}
+	canReconnect := p.AutoReconnect && p.AuthMethod != profile.AuthMethodOTP
+	if rm := w.deps.ReconnectManager; rm != nil && rm.UpdateProfile(p) && !canReconnect {
+		w.abandonReconnect()
+	}
 	return nil
+}
+
+// showContentPage brings the editor page forward in a narrow window, where only
+// one of the two pages is visible. In a wide window it changes nothing on screen.
+func (w *MainWindow) showContentPage() {
+	w.splitView.SetShowContent(true)
+}
+
+// openProfile shows the profile selected in the list. GTK also reports the
+// selected row again, for example when it regains focus after another row is
+// removed. The editor then keeps its unsaved changes.
+func (w *MainWindow) openProfile(p *profile.Profile) {
+	reselected := w.selectedProfile != nil && w.selectedProfile.ID == p.ID
+	w.selectedProfile = p
+	if !reselected {
+		w.profileEditor.SetProfile(p)
+	}
+	w.showContentTitle(p)
+	// Update tray to show which profile will be connected. While a
+	// connection is in flight the tray names that profile instead.
+	if w.deps.Tray != nil && w.connectingProfile == nil {
+		w.deps.Tray.SetProfileName(p.Name)
+	}
 }
 
 // refreshProfileList is the default showSavedProfile. A new profile reloads
@@ -605,12 +659,7 @@ func (w *MainWindow) loadProfiles() {
 		return
 	}
 
-	// Log any partial load errors (corrupted or unreadable profile files)
-	if len(result.Errors) > 0 {
-		for _, listErr := range result.Errors {
-			slog.Warn("Failed to load profile", "profile_id", listErr.ProfileID, "error", listErr.Err)
-		}
-	}
+	w.unreadableProfiles.show(result.Errors)
 
 	w.profileList.SetProfiles(result.Profiles)
 
@@ -699,30 +748,39 @@ func (w *MainWindow) confirmDestructive(heading, body, responseID, responseLabel
 	dialog.Present(w.window)
 }
 
-// performDeleteProfile actually deletes the profile after confirmation.
+// performDeleteProfile deletes the profile after confirmation, then its saved
+// password. Another profile open in the editor keeps its unsaved changes.
 func (w *MainWindow) performDeleteProfile(p *profile.Profile) {
-	// Delete password from keyring
-	if err := w.deps.KeyringStore.Delete(p.ID); err != nil {
-		slog.Warn("Failed to delete password from keyring", "error", err, "profile_id", p.ID)
-	}
-
-	// Delete profile
-	if err := w.deps.ProfileStore.Delete(p.ID); err != nil {
+	if err := w.deps.ProfileStore.Delete(p.ID); err != nil && !errors.Is(err, profile.ErrStoreNotFound) {
 		w.showError("Error Deleting Profile", err.Error())
 		return
 	}
 
-	// Clear selection if this was the selected profile
-	if w.selectedProfile != nil && w.selectedProfile.ID == p.ID {
-		w.selectedProfile = nil
-		w.profileEditor.SetProfile(nil)
-		w.showContentTitle(nil)
-		if w.deps.Tray != nil {
-			w.deps.Tray.SetProfileName("")
+	if err := w.deps.KeyringStore.Delete(p.ID); err != nil {
+		slog.Warn("Failed to delete password from keyring", "error", err, "profile_id", p.ID)
+		// Without password authentication there is most likely nothing left behind.
+		if p.AuthMethod.NeedsPassword() {
+			w.showError("Saved Password Not Removed",
+				"The profile was deleted, but its password may still be in the system keyring: "+err.Error())
 		}
 	}
 
-	// Refresh the list
+	if rm := w.deps.ReconnectManager; rm != nil && rm.ForgetProfile(p.ID) {
+		w.abandonReconnect()
+	}
+
+	if w.selectedProfile == nil || w.selectedProfile.ID != p.ID {
+		w.profileList.RemoveProfile(p.ID)
+		return
+	}
+
+	// The open profile is gone, so clear the editor and select another one.
+	w.selectedProfile = nil
+	w.profileEditor.SetProfile(nil)
+	w.showContentTitle(nil)
+	if w.deps.Tray != nil {
+		w.deps.Tray.SetProfileName("")
+	}
 	w.loadProfiles()
 }
 
@@ -851,6 +909,7 @@ func (w *MainWindow) showPasswordDialog(p *profile.Profile) {
 	// Create password entry
 	passwordEntry := adw.NewPasswordEntryRow()
 	passwordEntry.SetTitle("Password")
+	passwordEntry.SetActivatesDefault(true) // Enter activates Connect
 	dialog.SetExtraChild(passwordEntry)
 
 	dialog.AddResponse("cancel", "Cancel")
@@ -936,15 +995,8 @@ func (w *MainWindow) trackAttempt(p *profile.Profile) {
 	w.closeOTPDialog()
 	w.otpRequested = false
 	w.connectingProfile = p
-
-	// A reconnect passes the profile as it was when connected, so its name may be out of date.
-	name := p.Name
-	if w.profileList != nil {
-		if current := w.profileList.GetProfileByID(p.ID); current != nil {
-			name = current.Name
-		}
-	}
-	w.showStatusProfile(name)
+	w.vpnErrors = nil
+	w.showStatusProfile(p.Name)
 }
 
 // showStatusProfile names the profile whose connection the status display
@@ -996,15 +1048,39 @@ func (w *MainWindow) doConnect(p *profile.Profile, opts *vpn.ConnectOptions) {
 }
 
 // disconnect terminates the active VPN connection.
-// Sets userInitiatedDisconnect flag to prevent auto-reconnect.
+// Sets userInitiatedDisconnect flag to prevent auto-reconnect. It returns at
+// once: stopping openfortivpn can take seconds, or as long as the user needs to
+// answer an authentication prompt. Must run on the GTK main thread.
 func (w *MainWindow) disconnect() {
+	if w.disconnecting {
+		return
+	}
+	w.disconnecting = true
+
 	// Mark as user-initiated and cancel any pending reconnect
 	if w.deps.ReconnectManager != nil {
 		w.deps.ReconnectManager.SetUserDisconnect()
 		w.deps.ReconnectManager.Cancel()
 	}
 
-	if err := w.deps.VPNController.Disconnect(context.Background()); err != nil {
+	if w.connectButton != nil {
+		w.connectButton.SetLabel("Disconnecting…")
+		w.connectButton.SetSensitive(false)
+	}
+
+	w.runInBackground(func() {
+		err := w.deps.VPNController.Disconnect(context.Background())
+		w.scheduleOnMain(func() { w.finishDisconnect(err) })
+	})
+}
+
+// finishDisconnect makes the connect button usable again and reports a failed
+// disconnect. Must run on the GTK main thread.
+func (w *MainWindow) finishDisconnect(err error) {
+	w.disconnecting = false
+	w.updateConnectButton(w.deps.VPNController.GetState())
+
+	if err != nil {
 		// The tunnel is still up, so its next drop is not the user's doing.
 		if w.deps.ReconnectManager != nil {
 			w.deps.ReconnectManager.ClearUserDisconnect()
@@ -1035,13 +1111,11 @@ func (w *MainWindow) showContentTitle(p *profile.Profile) {
 	w.contentPage.SetTitle(contentTitle(p))
 }
 
-// updateConnectButton updates the connect button based on VPN state.
-//
-// Callers (handleStateChange, showActualState) already run on the GTK main
-// thread, so the button is mutated directly to keep it in sync with the rest
-// of the display update rather than deferring it to a separate idle cycle.
+// updateConnectButton updates the connect button based on VPN state. Must run on
+// the GTK main thread, so the button stays in step with the rest of the display.
 func (w *MainWindow) updateConnectButton(state vpn.ConnectionState) {
-	if w.connectButton == nil {
+	// finishDisconnect refreshes the button once the disconnect is over.
+	if w.connectButton == nil || w.disconnecting {
 		return
 	}
 
@@ -1064,8 +1138,8 @@ func (w *MainWindow) updateConnectButton(state vpn.ConnectionState) {
 	}
 }
 
-// showError reports a failure to the user. Every error path goes through here,
-// so the presentError seam captures all of them.
+// showError reports a failure to the user in its own dialog, through the
+// presentError seam. Errors from the VPN controller go through reportVPNError.
 func (w *MainWindow) showError(title, message string) {
 	w.presentError(title, message)
 }
@@ -1074,11 +1148,17 @@ func (w *MainWindow) showError(title, message string) {
 // window is shown first: in tray-only mode it is hidden, and a dialog on a
 // hidden window displays nothing (see ensureWindowVisible).
 func (w *MainWindow) showErrorDialog(title, message string) {
+	w.openErrorDialog(title, message)
+}
+
+// openErrorDialog is showErrorDialog returning the dialog it presented.
+func (w *MainWindow) openErrorDialog(title, message string) *adw.AlertDialog {
 	w.ensureWindowVisible()
 	dialog := adw.NewAlertDialog(title, message)
 	dialog.AddResponse("ok", "OK")
 	dialog.SetDefaultResponse("ok")
 	dialog.Present(w.window)
+	return dialog
 }
 
 // showToast displays a transient confirmation over the window content.
@@ -1123,8 +1203,14 @@ func (w *MainWindow) GetStatsDisplay() *StatsDisplay {
 }
 
 // triggerConnect initiates a connection from external sources (e.g., system tray).
-// It uses the currently selected profile.
+// It uses the currently selected profile, and does nothing while a connection
+// is already up, in progress or being stopped.
 func (w *MainWindow) triggerConnect() {
+	if w.disconnecting || !w.deps.VPNController.CanConnect() {
+		slog.Info("Ignoring connect request: a connection is already active",
+			"state", w.deps.VPNController.GetState())
+		return
+	}
 	w.connect()
 }
 
@@ -1153,6 +1239,16 @@ func (w *MainWindow) reconnectWaiting() bool {
 func (w *MainWindow) stopReconnect() {
 	w.deps.ReconnectManager.Cancel()
 	w.showActualState()
+}
+
+// abandonReconnect ends a reconnect sequence whose profile was deleted or can
+// no longer reconnect on its own. An attempt already in flight is left to finish.
+func (w *MainWindow) abandonReconnect() {
+	if w.reconnectWaiting() {
+		w.stopReconnect()
+		return
+	}
+	w.deps.ReconnectManager.Cancel()
 }
 
 // handleReconnectGaveUp marshals reconnectGaveUp onto the main thread, dropping
@@ -1187,6 +1283,9 @@ func (w *MainWindow) showInitialState() {
 		state = vpn.StateDisconnected
 	}
 	w.showState(state)
+	if !state.IsTerminal() {
+		w.adoptInitialProfile()
+	}
 
 	if state != vpn.StateConnected {
 		return
@@ -1195,7 +1294,34 @@ func (w *MainWindow) showInitialState() {
 		w.statusDisplay.SetAssignedIP(ip)
 	}
 	if w.statsDisplay != nil {
-		w.showStats()
+		w.showStats(w.deps.InitialConnectedSince)
+	}
+}
+
+// adoptInitialProfile makes the profile of an existing tunnel the active one,
+// so the tunnel is shown under its name and reconnected if it drops. The tunnel
+// stays unnamed when its profile is unknown or no longer stored.
+func (w *MainWindow) adoptInitialProfile() {
+	if w.deps.InitialProfileID == "" {
+		return
+	}
+	p, err := w.deps.ProfileStore.Load(w.deps.InitialProfileID)
+	if err != nil {
+		slog.Warn("Cannot load the profile of the existing tunnel",
+			"profile_id", w.deps.InitialProfileID, "error", err)
+		return
+	}
+
+	w.connectingProfile = p
+	w.showStatusProfile(p.Name)
+	if w.profileList != nil {
+		w.profileList.SetConnected(w.connectedProfileID(w.deps.VPNController.GetState()))
+	}
+	if w.deps.Tray != nil {
+		w.deps.Tray.SetProfileName(p.Name)
+	}
+	if w.deps.ReconnectManager != nil {
+		w.deps.ReconnectManager.StoreConnectedProfile(p)
 	}
 }
 
@@ -1253,16 +1379,17 @@ func (w *MainWindow) openBrowser(url string) {
 }
 
 // showStats reveals the traffic statistics of a connected tunnel and starts
-// collecting them. Must run on the GTK main thread.
-func (w *MainWindow) showStats() {
+// collecting them. since is when a tunnel that was already up was established,
+// zero for a new one. Must run on the GTK main thread.
+func (w *MainWindow) showStats(since time.Time) {
 	w.statsDisplay.SetVisible(true)
-	w.startStatsCollector()
+	w.startStatsCollector(since)
 }
 
 // startStatsCollector starts the stats collector for the current VPN interface.
 // It registers callbacks to update the stats display and tray menu.
 // Uses retries because interface detection may still be in progress when StateConnected is reached.
-func (w *MainWindow) startStatsCollector() {
+func (w *MainWindow) startStatsCollector(since time.Time) {
 	if w.deps.StatsCollector == nil {
 		return
 	}
@@ -1282,12 +1409,12 @@ func (w *MainWindow) startStatsCollector() {
 	})
 
 	// Try to start the collector with retries (interface detection is async)
-	go w.startStatsCollectorWithRetry()
+	go w.startStatsCollectorWithRetry(since)
 }
 
 // startStatsCollectorWithRetry attempts to start the stats collector with retries.
 // Interface detection runs asynchronously after StateConnected, so we retry if interface isn't ready.
-func (w *MainWindow) startStatsCollectorWithRetry() {
+func (w *MainWindow) startStatsCollectorWithRetry(since time.Time) {
 	const (
 		maxRetries = 10
 		maxBackoff = 2 * time.Second
@@ -1297,7 +1424,7 @@ func (w *MainWindow) startStatsCollectorWithRetry() {
 	for i := 0; i < maxRetries; i++ {
 		ifaceName := w.deps.VPNController.GetInterface()
 		if ifaceName != "" {
-			if err := w.deps.StatsCollector.Start(ifaceName); err != nil {
+			if err := w.deps.StatsCollector.Start(ifaceName, since); err != nil {
 				slog.Warn("Failed to start stats collector", "interface", ifaceName, "error", err)
 			} else {
 				slog.Debug("Stats collector started", "interface", ifaceName, "attempt", i+1)

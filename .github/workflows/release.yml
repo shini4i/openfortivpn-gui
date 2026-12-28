@@ -9,7 +9,32 @@ permissions:
   contents: read
 
 jobs:
+  # The tagged commit usually changes only the changelog, which has no test run of
+  # its own, so this waits for the latest run on main and requires it to pass.
+  check-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read
+    steps:
+      - name: Require the latest test run on main to have passed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          while true; do
+            result=$(gh run list --workflow run-tests.yml --branch main --event push --limit 1 \
+              --json status,conclusion,url --jq '.[] | "\(.status) \(.conclusion) \(.url)"')
+            echo "Latest test run on main: ${result:-none}"
+            case "$result" in
+              "completed success "*) exit 0 ;;
+              "completed "* | "") exit 1 ;;
+            esac
+            sleep 30
+          done
+
   goreleaser:
+    needs: check-tests
     runs-on: ubuntu-latest
     # Build in a Debian Trixie container: it ships libadwaita 1.7+ (required by the
     # gotk4-adwaita bindings) and glibc 2.41, the lowest floor that still satisfies
@@ -37,6 +62,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Fix git permissions
         run: git config --global --add safe.directory $GITHUB_WORKSPACE
@@ -45,6 +71,7 @@ jobs:
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+          cache: false
 
       # syft generates the SBOMs declared in .goreleaser.yaml
       - name: Install syft

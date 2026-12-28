@@ -57,9 +57,10 @@ func (c *Collector) OnStats(callback func(NetworkStats)) {
 }
 
 // Start begins collecting statistics for the given interface.
-// It captures the current byte counts as baseline for session totals.
+// Session totals count from now, or from since for a tunnel that was already up:
+// its interface was created with it, so the kernel's own counters are the totals.
 // If already running with a different interface, it restarts with the new one.
-func (c *Collector) Start(interfaceName string) error {
+func (c *Collector) Start(interfaceName string, since time.Time) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -82,12 +83,15 @@ func (c *Collector) Start(interfaceName string) error {
 	}
 
 	c.interfaceName = interfaceName
-	c.baselineRx = rx
-	c.baselineTx = tx
+	c.baselineRx, c.baselineTx = rx, tx
+	c.startTime = time.Now()
+	if !since.IsZero() {
+		c.baselineRx, c.baselineTx = 0, 0
+		c.startTime = since
+	}
 	c.lastRx = rx
 	c.lastTx = tx
 	c.lastTime = time.Now()
-	c.startTime = time.Now()
 	c.stopped = false
 	c.stopChan = make(chan struct{})
 

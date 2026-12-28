@@ -3,12 +3,14 @@ package manager
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -402,16 +404,18 @@ func TestResolvePathSafely(t *testing.T) {
 // mockController implements vpn.VPNController for manager tests. It records
 // the registered callbacks so tests can fire controller events directly.
 type mockController struct {
-	mu            sync.Mutex
-	connectCalls  int
-	state         vpn.ConnectionState
-	connectErr    error
-	otps          []string
-	otpErr        error
-	onStateChange func(old, new vpn.ConnectionState)
-	onOutput      func(line string)
-	onEvent       func(event *vpn.OutputEvent)
-	onError       func(err error)
+	mu              sync.Mutex
+	connectCalls    int
+	disconnectCalls int
+	state           vpn.ConnectionState
+	connectErr      error
+	disconnectErr   error
+	otps            []string
+	otpErr          error
+	onStateChange   func(old, new vpn.ConnectionState)
+	onOutput        func(line string)
+	onEvent         func(event *vpn.OutputEvent)
+	onError         func(err error)
 }
 
 func newMockController() *mockController {
@@ -445,7 +449,10 @@ func (c *mockController) SubmitOTP(otp string) error {
 	c.otps = append(c.otps, otp)
 	return c.otpErr
 }
-func (c *mockController) Disconnect(_ context.Context) error { return nil }
+func (c *mockController) Disconnect(_ context.Context) error {
+	c.disconnectCalls++
+	return c.disconnectErr
+}
 func (c *mockController) OnStateChange(cb func(old, new vpn.ConnectionState)) {
 	c.onStateChange = cb
 }
@@ -574,6 +581,46 @@ func TestEventScoping_DisconnectedClearsActiveClient(t *testing.T) {
 	assert.Empty(t, sender.sentTo("client-A"), "no private events after disconnect")
 }
 
+// TestEventScoping_FailureKeepsActiveClient verifies the initiator still gets
+// the output that follows a failure: openfortivpn reports one failure over
+// several lines, and the untrusted certificate's digest is on a later one.
+func TestEventScoping_FailureKeepsActiveClient(t *testing.T) {
+	ctrl := newMockController()
+	sender := newRecordingSender()
+	m := NewManagerWithController(ctrl, sender)
+
+	connectAs(t, m, "client-A")
+	ctrl.onStateChange(vpn.StateConnecting, vpn.StateFailed)
+	ctrl.onOutput("ERROR:      --trusted-cert 4daa8c5fe6c")
+	ctrl.onError(errors.New("--trusted-cert 4daa8c5fe6c"))
+
+	assert.Len(t, sender.sentTo("client-A"), 2)
+
+	var status protocol.StatusResult
+	resp := m.HandleRequest(&protocol.Request{ID: "1", Command: protocol.CommandStatus}, "client-A")
+	require.NoError(t, json.Unmarshal(resp.Result, &status))
+	assert.Empty(t, status.ConnectedProfileID, "a failed connection has no connected profile")
+}
+
+// TestHandleDisconnect_FailureKeepsActiveClient verifies a disconnect that did
+// not stop openfortivpn leaves the live connection's output with its initiator.
+func TestHandleDisconnect_FailureKeepsActiveClient(t *testing.T) {
+	ctrl := newMockController()
+	sender := newRecordingSender()
+	m := NewManagerWithController(ctrl, sender)
+
+	connectAs(t, m, "client-A")
+	ctrl.state = vpn.StateConnected
+	ctrl.disconnectErr = errors.New("failed to kill process group")
+
+	resp := m.HandleRequest(&protocol.Request{ID: "2", Command: protocol.CommandDisconnect}, "client-A")
+	require.False(t, resp.Success)
+	assert.Equal(t, protocol.ErrCodeDisconnectFailed, resp.Error.Code)
+
+	ctrl.onOutput("INFO:   still running")
+	assert.Len(t, sender.sentTo("client-A"), 1)
+}
+
 // TestEventScoping_ConnectErrorClearsActiveClient verifies a failed connect
 // does not leave a stale active client behind.
 func TestEventScoping_ConnectErrorClearsActiveClient(t *testing.T) {
@@ -683,4 +730,75 @@ func TestManager_SubmitOTP(t *testing.T) {
 			assert.Equal(t, tt.wantSent, controller.otps)
 		})
 	}
+}
+
+func statusOf(t *testing.T, m *Manager) protocol.StatusResult {
+	t.Helper()
+	resp := m.HandleRequest(&protocol.Request{ID: "s", Command: protocol.CommandStatus}, "client-B")
+	require.True(t, resp.Success)
+	var status protocol.StatusResult
+	require.NoError(t, json.Unmarshal(resp.Result, &status))
+	return status
+}
+
+func TestHandleStatus(t *testing.T) {
+	ctrl := newMockController()
+	m := NewManagerWithController(ctrl, newRecordingSender())
+	assert.Equal(t, protocol.StatusResult{State: string(vpn.StateDisconnected)}, statusOf(t, m))
+
+	connectAs(t, m, "client-A")
+	ctrl.state = vpn.StateConnected
+	ctrl.onStateChange(vpn.StateConnecting, vpn.StateConnected)
+
+	status := statusOf(t, m)
+	assert.Equal(t, string(vpn.StateConnected), status.State)
+	assert.Equal(t, "550e8400-e29b-41d4-a716-446655440000", status.ConnectedProfileID)
+	assert.WithinDuration(t, time.Now(), status.ConnectedSince, time.Minute)
+
+	for _, ended := range []vpn.ConnectionState{vpn.StateDisconnected, vpn.StateFailed} {
+		ctrl.onStateChange(vpn.StateConnecting, vpn.StateConnected)
+		ctrl.onStateChange(vpn.StateConnected, ended)
+		assert.Zero(t, statusOf(t, m).ConnectedSince, "after %s", ended)
+	}
+}
+
+func TestShutdown(t *testing.T) {
+	for state, want := range map[vpn.ConnectionState]int{
+		vpn.StateConnected:    1,
+		vpn.StateConnecting:   1,
+		vpn.StateDisconnected: 0,
+	} {
+		t.Run(string(state), func(t *testing.T) {
+			ctrl := newMockController()
+			ctrl.state = state
+
+			NewManagerWithController(ctrl, newRecordingSender()).Shutdown()
+
+			assert.Equal(t, want, ctrl.disconnectCalls)
+		})
+	}
+}
+
+// broadcastHook runs a function whenever an event is broadcast.
+type broadcastHook struct {
+	*recordingSender
+	onBroadcast func()
+}
+
+func (s broadcastHook) Broadcast(event *protocol.Event) {
+	s.onBroadcast()
+	s.recordingSender.Broadcast(event)
+}
+
+// A client that connects while the event is going out must get the start time too.
+func TestHandleStatus_StartTimeKnownDuringBroadcast(t *testing.T) {
+	ctrl := newMockController()
+	var m *Manager
+	var during protocol.StatusResult
+	m = NewManagerWithController(ctrl, broadcastHook{newRecordingSender(), func() { during = statusOf(t, m) }})
+
+	ctrl.state = vpn.StateConnected
+	ctrl.onStateChange(vpn.StateConnecting, vpn.StateConnected)
+
+	assert.False(t, during.ConnectedSince.IsZero())
 }

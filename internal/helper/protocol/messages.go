@@ -7,6 +7,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"time"
 )
 
 // MessageType identifies the type of message.
@@ -138,6 +139,8 @@ type StatusResult struct {
 	AssignedIP string `json:"assigned_ip,omitempty"`
 	// ConnectedProfileID is the ID of the currently connected profile.
 	ConnectedProfileID string `json:"connected_profile_id,omitempty"`
+	// ConnectedSince is when the tunnel came up (zero if not connected).
+	ConnectedSince time.Time `json:"connected_since,omitzero"`
 }
 
 // StateChangeData contains data for state_change events.

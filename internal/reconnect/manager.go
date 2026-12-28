@@ -195,6 +195,33 @@ func (m *Manager) StoreConnectedProfile(p *profile.Profile) {
 	m.lastConnectedProfile = &profileCopy
 }
 
+// UpdateProfile applies a saved edit to the stored profile, so the next
+// reconnect uses it. It reports whether p is the stored profile.
+func (m *Manager) UpdateProfile(p *profile.Profile) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if m.lastConnectedProfile == nil || m.lastConnectedProfile.ID != p.ID {
+		return false
+	}
+	profileCopy := *p
+	m.lastConnectedProfile = &profileCopy
+	return true
+}
+
+// ForgetProfile drops the stored profile if it has the given ID, so a deleted
+// profile is not reconnected. It reports whether it did.
+func (m *Manager) ForgetProfile(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if m.lastConnectedProfile == nil || m.lastConnectedProfile.ID != id {
+		return false
+	}
+	m.lastConnectedProfile = nil
+	return true
+}
+
 // ShouldReconnect reports whether a reconnect should be armed: an unexpected
 // drop from Connected, or the failure of an attempt this manager started. A
 // reconnect attempt never ends Connected->Disconnected, so without the second

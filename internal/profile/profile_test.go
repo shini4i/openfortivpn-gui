@@ -594,3 +594,13 @@ func TestValidate_AcceptsValuesAtLengthCap(t *testing.T) {
 		})
 	}
 }
+
+// Limits are stated in characters, so accented and non-Latin text gets as many.
+func TestProfile_Validate_CountsCharacters(t *testing.T) {
+	p := NewProfile(strings.Repeat("ā", maxNameLength))
+	p.Host, p.Username = "vpn.example.com", "user"
+	assert.NoError(t, p.Validate())
+
+	p.Name += "ā"
+	assert.ErrorContains(t, p.Validate(), "name is too long")
+}

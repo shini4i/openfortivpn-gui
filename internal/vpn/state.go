@@ -1,6 +1,8 @@
 // Package vpn provides VPN connection management functionality.
 package vpn
 
+import "slices"
+
 // ConnectionState represents the current state of a VPN connection.
 type ConnectionState string
 
@@ -83,16 +85,7 @@ var validTransitions = map[ConnectionState][]ConnectionState{
 
 // IsValidTransition checks if transitioning from one state to another is allowed.
 func IsValidTransition(from, to ConnectionState) bool {
-	allowed, ok := validTransitions[from]
-	if !ok {
-		return false
-	}
-	for _, s := range allowed {
-		if s == to {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(validTransitions[from], to)
 }
 
 // AllStates returns all possible connection states.

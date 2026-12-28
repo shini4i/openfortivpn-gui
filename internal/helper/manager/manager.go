@@ -56,7 +56,8 @@ type Manager struct {
 
 	mu                 sync.RWMutex
 	connectedProfileID string
-	activeClientID     string // client that initiated the current connection
+	connectedSince     time.Time // when the tunnel came up, zero while it is not
+	activeClientID     string    // client that initiated the current or just failed connection
 }
 
 // NewManager creates a new VPN manager with a default controller.
@@ -319,10 +320,8 @@ func (m *Manager) handleDisconnect(req *protocol.Request) *protocol.Response {
 	}
 
 	if err := m.controller.Disconnect(context.Background()); err != nil {
-		// Clear connection tracking even on error - the connection may be
-		// effectively terminated even if the controller reports failure.
-		// This matches onStateChange cleanup behavior for edge cases.
-		m.clearActiveConnection()
+		// openfortivpn may still be running, so its output keeps its owner. If it
+		// did end, the Disconnected transition clears the tracking.
 		return protocol.NewErrorResponse(req.ID, protocol.ErrCodeDisconnectFailed, err.Error())
 	}
 
@@ -335,15 +334,19 @@ func (m *Manager) handleDisconnect(req *protocol.Request) *protocol.Response {
 	return resp
 }
 
+// handleStatus replies with the tunnel's state and assigned IP, the connected
+// profile and when the tunnel came up.
 func (m *Manager) handleStatus(req *protocol.Request) *protocol.Response {
 	m.mu.RLock()
 	profileID := m.connectedProfileID
+	connectedSince := m.connectedSince
 	m.mu.RUnlock()
 
 	result := protocol.StatusResult{
 		State:              string(m.controller.GetState()),
 		AssignedIP:         m.controller.GetAssignedIP(),
 		ConnectedProfileID: profileID,
+		ConnectedSince:     connectedSince,
 	}
 
 	resp, err := protocol.NewSuccessResponse(req.ID, result)
@@ -358,13 +361,14 @@ func (m *Manager) clearActiveConnection() {
 	m.mu.Lock()
 	m.connectedProfileID = ""
 	m.activeClientID = ""
+	m.connectedSince = time.Time{}
 	m.mu.Unlock()
 }
 
 // sendToActiveClient delivers an event only to the client that initiated the
-// current connection. If no connection is active the event is dropped:
-// openfortivpn output and error text can carry connection details (usernames,
-// gateway responses) that must not reach bystander clients on the socket.
+// current or just failed connection, and drops it if there is none: openfortivpn
+// output and error text can carry connection details (usernames, gateway
+// responses) that must not reach other clients.
 func (m *Manager) sendToActiveClient(event *protocol.Event) {
 	m.mu.RLock()
 	clientID := m.activeClientID
@@ -379,6 +383,8 @@ func (m *Manager) sendToActiveClient(event *protocol.Event) {
 	}
 }
 
+// onStateChange updates the tracked connection and broadcasts the state change to
+// every client.
 func (m *Manager) onStateChange(old, new vpn.ConnectionState) {
 	event, err := protocol.NewEvent(protocol.EventStateChange, protocol.StateChangeData{
 		From: string(old),
@@ -388,14 +394,27 @@ func (m *Manager) onStateChange(old, new vpn.ConnectionState) {
 		slog.Error("Failed to create state change event", "error", err)
 		return
 	}
+	// Updated before the broadcast, so a client that asks for the status while it
+	// goes out gets the new values.
+	switch new {
+	case vpn.StateConnected:
+		m.mu.Lock()
+		m.connectedSince = time.Now()
+		m.mu.Unlock()
+	case vpn.StateDisconnected:
+		m.clearActiveConnection()
+	case vpn.StateFailed:
+		// The active client stays: openfortivpn is still printing the rest of
+		// the failure. The next connection replaces it.
+		m.mu.Lock()
+		m.connectedProfileID = ""
+		m.connectedSince = time.Time{}
+		m.mu.Unlock()
+	}
+
 	// Coarse connection state is intentionally public: every client needs it
 	// to render the correct UI state.
 	m.sender.Broadcast(event)
-
-	// Clear connection tracking when disconnected
-	if new == vpn.StateDisconnected || new == vpn.StateFailed {
-		m.clearActiveConnection()
-	}
 }
 
 func (m *Manager) onOutput(line string) {

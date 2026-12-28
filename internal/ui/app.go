@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"os/exec"
+	"time"
 
 	"github.com/diamondburned/gotk4-adwaita/pkg/adw"
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
@@ -44,6 +45,12 @@ type App struct {
 
 	// usingHelper indicates if we're using the helper daemon (for proper cleanup)
 	usingHelper bool
+
+	// initialProfileID names the profile of a tunnel the helper daemon already
+	// had up at startup, empty when there was none.
+	initialProfileID string
+	// initialConnectedSince is when that tunnel came up, zero when unknown.
+	initialConnectedSince time.Time
 
 	// Notification manager
 	notifier *Notifier
@@ -109,6 +116,8 @@ func NewApp(cfg *AppConfig) (*App, error) {
 	// Initialize VPN controller - prefer helper daemon if available
 	var vpnController vpn.VPNController
 	var usingHelper bool
+	var initialProfileID string
+	var initialConnectedSince time.Time
 
 	if client.IsHelperAvailable() {
 		helperClient, err := client.NewHelperClient()
@@ -127,6 +136,8 @@ func NewApp(cfg *AppConfig) (*App, error) {
 			}
 			vpnController = helperClient
 			usingHelper = true
+			initialProfileID = helperClient.InitialProfileID()
+			initialConnectedSince = helperClient.InitialConnectedSince()
 		}
 	} else {
 		slog.Info("Helper daemon not available, using pkexec mode (password prompts required)")
@@ -137,14 +148,16 @@ func NewApp(cfg *AppConfig) (*App, error) {
 	statsCollector := stats.NewCollector(0) // Use default poll interval
 
 	app := &App{
-		configManager:  configManager,
-		profileStore:   profileStore,
-		keyringStore:   keyringStore,
-		vpnController:  vpnController,
-		usingHelper:    usingHelper,
-		statsCollector: statsCollector,
-		ctx:            ctx,
-		ctxCancel:      cancel,
+		configManager:         configManager,
+		profileStore:          profileStore,
+		keyringStore:          keyringStore,
+		vpnController:         vpnController,
+		usingHelper:           usingHelper,
+		initialProfileID:      initialProfileID,
+		initialConnectedSince: initialConnectedSince,
+		statsCollector:        statsCollector,
+		ctx:                   ctx,
+		ctxCancel:             cancel,
 	}
 
 	return app, nil
@@ -569,16 +582,27 @@ func (a *App) ensureWindow() {
 		})
 
 		a.window = NewMainWindow(a.app, &MainWindowDeps{
-			ProfileStore:     a.profileStore,
-			KeyringStore:     a.keyringStore,
-			VPNController:    a.vpnController,
-			ConfigManager:    a.configManager,
-			Tray:             a.tray,
-			Notifier:         a.notifier,
-			StatsCollector:   a.statsCollector,
-			ReconnectManager: reconnectManager,
-			Ctx:              a.ctx,
+			ProfileStore:          a.profileStore,
+			KeyringStore:          a.keyringStore,
+			VPNController:         a.vpnController,
+			ConfigManager:         a.configManager,
+			Tray:                  a.tray,
+			Notifier:              a.notifier,
+			StatsCollector:        a.statsCollector,
+			ReconnectManager:      reconnectManager,
+			InitialProfileID:      a.initialProfileID,
+			InitialConnectedSince: a.initialConnectedSince,
+			Ctx:                   a.ctx,
 		})
+
+		if path, err := a.configManager.SetAsideMalformedFile(); err != nil {
+			slog.Error("Malformed config file is still in place", "error", err)
+			a.window.showError("Settings Reset",
+				"The settings file could not be read, so the defaults are in use. Saving settings will overwrite it: "+err.Error())
+		} else if path != "" {
+			a.window.showError("Settings Reset",
+				"The settings file could not be read, so the defaults are in use. The original was kept as "+path+".")
+		}
 
 		// Register callback to track which profile is being connected to
 		// This updates DefaultProfileID for auto-connect feature

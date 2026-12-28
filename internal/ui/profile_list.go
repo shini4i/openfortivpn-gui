@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"slices"
+
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 	"github.com/diamondburned/gotk4/pkg/pango"
 
@@ -24,8 +26,9 @@ type ProfileList struct {
 	connectedID string
 
 	// Callbacks
-	onSelected func(p *profile.Profile)
-	onDeleted  func(p *profile.Profile)
+	onSelected  func(p *profile.Profile)
+	onActivated func()
+	onDeleted   func(p *profile.Profile)
 }
 
 // profileRow holds the GTK row and associated profile data.
@@ -70,6 +73,12 @@ func (pl *ProfileList) setupWidget() {
 			if pl.onSelected != nil {
 				pl.onSelected(p)
 			}
+		}
+	})
+
+	pl.list.ConnectRowActivated(func(*gtk.ListBoxRow) {
+		if pl.onActivated != nil {
+			pl.onActivated()
 		}
 	})
 
@@ -248,6 +257,13 @@ func (pl *ProfileList) OnProfileSelected(callback func(p *profile.Profile)) {
 	pl.onSelected = callback
 }
 
+// OnProfileActivated registers a callback for when the user clicks a profile or
+// presses Enter on it, even if it is already selected. A selection made by the
+// app does not call it.
+func (pl *ProfileList) OnProfileActivated(callback func()) {
+	pl.onActivated = callback
+}
+
 // OnProfileDeleted registers a callback for when a profile delete is requested.
 func (pl *ProfileList) OnProfileDeleted(callback func(p *profile.Profile)) {
 	pl.onDeleted = callback
@@ -280,6 +296,26 @@ func (pl *ProfileList) UpdateProfile(p *profile.Profile) {
 		// persist the pre-edit values, reverting the saved change.
 		pl.syncProfileInSlice(p)
 	}
+}
+
+// RemoveProfile removes the row of the profile with the given ID and leaves the
+// selection alone. Unknown IDs are ignored.
+func (pl *ProfileList) RemoveProfile(id string) {
+	if pr := pl.untrack(id); pr != nil {
+		pl.list.Remove(pr.row)
+	}
+}
+
+// untrack drops the profile with the given ID from the list's bookkeeping and
+// returns its row, or nil when the list does not track it.
+func (pl *ProfileList) untrack(id string) *profileRow {
+	pr := pl.profileMap[id]
+	if pr == nil {
+		return nil
+	}
+	delete(pl.profileMap, id)
+	pl.profiles = slices.DeleteFunc(pl.profiles, func(p *profile.Profile) bool { return p.ID == id })
+	return pr
 }
 
 // syncProfileInSlice replaces the entry in pl.profiles whose ID matches p with

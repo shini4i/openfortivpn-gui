@@ -18,6 +18,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The status line now names the connected profile. It used to name whichever
   profile was selected, even while another one was connected.
+- When the gateway certificate is not trusted, the certificate digest is now
+  shown in helper mode too. Everything after the first error line used to be
+  lost.
+- A failed connection now shows one error dialog, instead of one for every line
+  openfortivpn prints.
+- Dismissing the authentication prompt on Disconnect no longer leaves the window
+  stuck on "Connecting" while the tunnel comes up.
+- Connecting with a passphrase-protected client key now fails with an
+  explanation, instead of hanging.
+- Auto-connect at startup and Connect in the tray menu no longer show an error
+  when a tunnel is already up.
+- Auto-reconnect now follows changes made after connecting. It uses the saved
+  settings, stops when Auto Reconnect is turned off, and no longer redials a
+  deleted profile.
+- After the app is restarted while a tunnel is up in helper mode, the tunnel is
+  shown under its profile and reconnects if it drops.
+- Deleting a profile, or clicking the one already open, no longer discards
+  unsaved changes.
+- When a deleted profile's saved password cannot be removed from the keyring,
+  the app now says so. A profile that cannot be deleted keeps its password.
+- Save stays available after a save fails, so it can be tried again.
+- The window no longer freezes while disconnecting.
+- Disconnecting while still connecting no longer triggers an auto-reconnect when
+  the tunnel comes up at the last moment.
+- In a narrow window, selecting or adding a profile now opens it. The editor and
+  the Connect button used to be unreachable there.
+- A mistake in `config.json` no longer stops the app from starting. The file is
+  kept under a new name next to it and the default settings are used.
+- Profile files that cannot be read are now reported above the profile list,
+  instead of only in the log.
+- Session time and traffic totals no longer restart from zero when the app is
+  restarted while a tunnel is up in helper mode.
+- Pressing Enter in the password dialog now connects.
+- Length limits on profile fields now count characters, so accented and
+  non-Latin text is no longer rejected early.
 
 ## [0.5.1] - 2026-12-27
 

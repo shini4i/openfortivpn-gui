@@ -17,7 +17,7 @@ A modern GTK4/libadwaita GUI client for Fortinet SSL VPN on Linux, wrapping the 
 ## Features
 
 - **Multiple VPN Profiles** - Create, edit, and manage multiple VPN connection profiles
-- **Multiple Authentication Methods**: Username/Password, OTP, Client Certificate, SAML/SSO
+- **Multiple Authentication Methods**: Username/Password, OTP, Client Certificate (the key file must not be passphrase-protected), SAML/SSO
 - **System Tray Integration** - Minimize to tray, quick connect/disconnect ([setup notes](#system-tray))
 - **Desktop Notifications** - Connection status notifications
 - **Secure Credential Storage** - Passwords stored in system keyring (libsecret); a password the gateway rejects is discarded so the next connection prompts for it again. On 2FA profiles, where a rejected one-time token is indistinguishable from a rejected password, the profile editor's **Forget** button clears the saved password instead. Switching a profile to certificate or SAML authentication discards its saved password too
@@ -46,7 +46,7 @@ A NixOS module is also available for declarative configuration.
 Download the `.rpm` package from [GitHub Releases](https://github.com/shini4i/openfortivpn-gui/releases):
 
 ```bash
-sudo dnf install ./openfortivpn-gui-*.rpm
+sudo dnf install ./openfortivpn-gui_*.rpm
 ```
 
 After installation, enable passwordless VPN operations:
