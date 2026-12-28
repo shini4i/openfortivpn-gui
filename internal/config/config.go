@@ -223,17 +223,23 @@ func (m *Manager) GetConfig() *Config {
 }
 
 // SetAsideMalformedFile renames a config file NewManager could not parse, so that
-// saving does not overwrite it. It returns the new path, or an empty string when
-// the file was fine. Call it once, before anything is saved.
+// saving does not overwrite it. Files renamed earlier are kept. It returns the new
+// path, or an empty string when the file was fine. Call it once, before any save.
 func (m *Manager) SetAsideMalformedFile() (string, error) {
 	if !m.malformed {
 		return "", nil
 	}
-	path := m.paths.ConfigFile + ".invalid"
-	if err := os.Rename(m.paths.ConfigFile, path); err != nil {
+	// Reserves an unused name for the rename to replace.
+	reserved, err := os.CreateTemp(m.paths.ConfigDir, filepath.Base(m.paths.ConfigFile)+".invalid-*")
+	if err != nil {
 		return "", fmt.Errorf("failed to set aside malformed config: %w", err)
 	}
-	return path, nil
+	_ = reserved.Close()
+	if err := os.Rename(m.paths.ConfigFile, reserved.Name()); err != nil {
+		_ = os.Remove(reserved.Name())
+		return "", fmt.Errorf("failed to set aside malformed config: %w", err)
+	}
+	return reserved.Name(), nil
 }
 
 // GetProfilesPath returns the path to the profiles directory.

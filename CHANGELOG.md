@@ -45,7 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In a narrow window, selecting or adding a profile now opens it. The editor and
   the Connect button used to be unreachable there.
 - A mistake in `config.json` no longer stops the app from starting. The file is
-  kept as `config.json.invalid` and the default settings are used.
+  kept under a new name next to it and the default settings are used.
 - Profile files that cannot be read are now reported above the profile list,
   instead of only in the log.
 - Session time and traffic totals no longer restart from zero when the app is

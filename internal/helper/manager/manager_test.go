@@ -778,3 +778,27 @@ func TestShutdown(t *testing.T) {
 		})
 	}
 }
+
+// broadcastHook runs a function whenever an event is broadcast.
+type broadcastHook struct {
+	*recordingSender
+	onBroadcast func()
+}
+
+func (s broadcastHook) Broadcast(event *protocol.Event) {
+	s.onBroadcast()
+	s.recordingSender.Broadcast(event)
+}
+
+// A client that connects while the event is going out must get the start time too.
+func TestHandleStatus_StartTimeKnownDuringBroadcast(t *testing.T) {
+	ctrl := newMockController()
+	var m *Manager
+	var during protocol.StatusResult
+	m = NewManagerWithController(ctrl, broadcastHook{newRecordingSender(), func() { during = statusOf(t, m) }})
+
+	ctrl.state = vpn.StateConnected
+	ctrl.onStateChange(vpn.StateConnecting, vpn.StateConnected)
+
+	assert.False(t, during.ConnectedSince.IsZero())
+}

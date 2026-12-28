@@ -595,6 +595,29 @@ func TestNewManager_MalformedConfig(t *testing.T) {
 		})
 	}
 
+	t.Run("an earlier set-aside file is kept", func(t *testing.T) {
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		paths, err := GetPaths()
+		require.NoError(t, err)
+		require.NoError(t, paths.EnsurePaths())
+
+		setAside := func(content string) string {
+			require.NoError(t, os.WriteFile(paths.ConfigFile, []byte(content), 0600))
+			m, err := NewManager()
+			require.NoError(t, err)
+			moved, err := m.SetAsideMalformedFile()
+			require.NoError(t, err)
+			return moved
+		}
+		first := setAside("{first")
+		second := setAside("{second")
+
+		require.NotEqual(t, first, second)
+		kept, err := os.ReadFile(first)
+		require.NoError(t, err)
+		assert.Equal(t, "{first", string(kept))
+	})
+
 	t.Run("a readable config is left alone", func(t *testing.T) {
 		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 

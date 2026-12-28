@@ -383,8 +383,8 @@ func (m *Manager) sendToActiveClient(event *protocol.Event) {
 	}
 }
 
-// onStateChange broadcasts the state change to every client and updates the
-// tracked connection.
+// onStateChange updates the tracked connection and broadcasts the state change to
+// every client.
 func (m *Manager) onStateChange(old, new vpn.ConnectionState) {
 	event, err := protocol.NewEvent(protocol.EventStateChange, protocol.StateChangeData{
 		From: string(old),
@@ -394,10 +394,8 @@ func (m *Manager) onStateChange(old, new vpn.ConnectionState) {
 		slog.Error("Failed to create state change event", "error", err)
 		return
 	}
-	// Coarse connection state is intentionally public: every client needs it
-	// to render the correct UI state.
-	m.sender.Broadcast(event)
-
+	// Updated before the broadcast, so a client that asks for the status while it
+	// goes out gets the new values.
 	switch new {
 	case vpn.StateConnected:
 		m.mu.Lock()
@@ -413,6 +411,10 @@ func (m *Manager) onStateChange(old, new vpn.ConnectionState) {
 		m.connectedSince = time.Time{}
 		m.mu.Unlock()
 	}
+
+	// Coarse connection state is intentionally public: every client needs it
+	// to render the correct UI state.
+	m.sender.Broadcast(event)
 }
 
 func (m *Manager) onOutput(line string) {
