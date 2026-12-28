@@ -114,17 +114,11 @@ func TestLoad(t *testing.T) {
 	})
 
 	t.Run("returns error for invalid JSON", func(t *testing.T) {
-		tmpDir, err := os.MkdirTemp("", "config-invalid-test")
-		require.NoError(t, err)
-		defer func() { _ = os.RemoveAll(tmpDir) }()
+		configPath := filepath.Join(t.TempDir(), "config.json")
+		require.NoError(t, os.WriteFile(configPath, []byte("invalid json {{{"), 0600))
 
-		configPath := filepath.Join(tmpDir, "config.json")
-		err = os.WriteFile(configPath, []byte("invalid json {{{"), 0600)
-		require.NoError(t, err)
-
-		_, err = Load(configPath)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to unmarshal config")
+		_, err := Load(configPath)
+		require.ErrorIs(t, err, errMalformed)
 	})
 }
 
@@ -569,4 +563,48 @@ func TestLoad_ReplacesInvalidValues(t *testing.T) {
 	assert.Equal(t, "kept", cfg.DefaultProfileID, "valid values must survive")
 	assert.False(t, cfg.ShowNotifications, "valid values must survive")
 	assert.NoError(t, cfg.Validate())
+}
+
+// A typo in a hand-edited file must not stop the app, nor cost the user the file.
+func TestNewManager_MalformedConfig(t *testing.T) {
+	for name, content := range map[string]string{
+		"syntax error": `{"auto_connect": true,}`,
+		"wrong type":   `{"auto_connect": true, "max_reconnect_attempts": "3"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			paths, err := GetPaths()
+			require.NoError(t, err)
+			require.NoError(t, paths.EnsurePaths())
+			require.NoError(t, os.WriteFile(paths.ConfigFile, []byte(content), 0600))
+
+			m, err := NewManager()
+			require.NoError(t, err)
+
+			assert.Equal(t, DefaultConfig(), m.GetConfig())
+			untouched, err := os.ReadFile(paths.ConfigFile)
+			require.NoError(t, err)
+			assert.Equal(t, content, string(untouched), "a second launch must not move the file")
+
+			moved, err := m.SetAsideMalformedFile()
+			require.NoError(t, err)
+			require.NoError(t, m.SaveConfig())
+			kept, err := os.ReadFile(moved)
+			require.NoError(t, err)
+			assert.Equal(t, content, string(kept))
+		})
+	}
+
+	t.Run("a readable config is left alone", func(t *testing.T) {
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+		m, err := NewManager()
+		require.NoError(t, err)
+
+		require.NoError(t, m.SaveConfig())
+		moved, err := m.SetAsideMalformedFile()
+		require.NoError(t, err)
+		assert.Empty(t, moved)
+		assert.FileExists(t, m.paths.ConfigFile)
+	})
 }

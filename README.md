@@ -46,7 +46,7 @@ A NixOS module is also available for declarative configuration.
 Download the `.rpm` package from [GitHub Releases](https://github.com/shini4i/openfortivpn-gui/releases):
 
 ```bash
-sudo dnf install ./openfortivpn-gui-*.rpm
+sudo dnf install ./openfortivpn-gui_*.rpm
 ```
 
 After installation, enable passwordless VPN operations:

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -403,17 +404,18 @@ func TestResolvePathSafely(t *testing.T) {
 // mockController implements vpn.VPNController for manager tests. It records
 // the registered callbacks so tests can fire controller events directly.
 type mockController struct {
-	mu            sync.Mutex
-	connectCalls  int
-	state         vpn.ConnectionState
-	connectErr    error
-	disconnectErr error
-	otps          []string
-	otpErr        error
-	onStateChange func(old, new vpn.ConnectionState)
-	onOutput      func(line string)
-	onEvent       func(event *vpn.OutputEvent)
-	onError       func(err error)
+	mu              sync.Mutex
+	connectCalls    int
+	disconnectCalls int
+	state           vpn.ConnectionState
+	connectErr      error
+	disconnectErr   error
+	otps            []string
+	otpErr          error
+	onStateChange   func(old, new vpn.ConnectionState)
+	onOutput        func(line string)
+	onEvent         func(event *vpn.OutputEvent)
+	onError         func(err error)
 }
 
 func newMockController() *mockController {
@@ -447,7 +449,10 @@ func (c *mockController) SubmitOTP(otp string) error {
 	c.otps = append(c.otps, otp)
 	return c.otpErr
 }
-func (c *mockController) Disconnect(_ context.Context) error { return c.disconnectErr }
+func (c *mockController) Disconnect(_ context.Context) error {
+	c.disconnectCalls++
+	return c.disconnectErr
+}
 func (c *mockController) OnStateChange(cb func(old, new vpn.ConnectionState)) {
 	c.onStateChange = cb
 }
@@ -723,6 +728,53 @@ func TestManager_SubmitOTP(t *testing.T) {
 
 			assert.Equal(t, tt.wantOK, resp.Success)
 			assert.Equal(t, tt.wantSent, controller.otps)
+		})
+	}
+}
+
+func statusOf(t *testing.T, m *Manager) protocol.StatusResult {
+	t.Helper()
+	resp := m.HandleRequest(&protocol.Request{ID: "s", Command: protocol.CommandStatus}, "client-B")
+	require.True(t, resp.Success)
+	var status protocol.StatusResult
+	require.NoError(t, json.Unmarshal(resp.Result, &status))
+	return status
+}
+
+func TestHandleStatus(t *testing.T) {
+	ctrl := newMockController()
+	m := NewManagerWithController(ctrl, newRecordingSender())
+	assert.Equal(t, protocol.StatusResult{State: string(vpn.StateDisconnected)}, statusOf(t, m))
+
+	connectAs(t, m, "client-A")
+	ctrl.state = vpn.StateConnected
+	ctrl.onStateChange(vpn.StateConnecting, vpn.StateConnected)
+
+	status := statusOf(t, m)
+	assert.Equal(t, string(vpn.StateConnected), status.State)
+	assert.Equal(t, "550e8400-e29b-41d4-a716-446655440000", status.ConnectedProfileID)
+	assert.WithinDuration(t, time.Now(), status.ConnectedSince, time.Minute)
+
+	for _, ended := range []vpn.ConnectionState{vpn.StateDisconnected, vpn.StateFailed} {
+		ctrl.onStateChange(vpn.StateConnecting, vpn.StateConnected)
+		ctrl.onStateChange(vpn.StateConnected, ended)
+		assert.Zero(t, statusOf(t, m).ConnectedSince, "after %s", ended)
+	}
+}
+
+func TestShutdown(t *testing.T) {
+	for state, want := range map[vpn.ConnectionState]int{
+		vpn.StateConnected:    1,
+		vpn.StateConnecting:   1,
+		vpn.StateDisconnected: 0,
+	} {
+		t.Run(string(state), func(t *testing.T) {
+			ctrl := newMockController()
+			ctrl.state = state
+
+			NewManagerWithController(ctrl, newRecordingSender()).Shutdown()
+
+			assert.Equal(t, want, ctrl.disconnectCalls)
 		})
 	}
 }

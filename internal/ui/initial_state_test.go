@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/shini4i/openfortivpn-gui/internal/stats"
 	"github.com/shini4i/openfortivpn-gui/internal/vpn"
@@ -118,4 +119,32 @@ func TestTrayRedraw_ConcurrentStateChangesDoNotDeadlock(t *testing.T) {
 	state, _, menu := tray.snapshot()
 	want := map[vpn.ConnectionState]string{vpn.StateConnected: "Status: Connected", vpn.StateDisconnected: "Status: Disconnected"}
 	assert.Contains(t, menu.status.String(), want[state])
+}
+
+func TestShowInitialState_ExistingTunnelKeepsItsSessionTime(t *testing.T) {
+	if _, err := os.Stat("/sys/class/net/lo/statistics/rx_bytes"); err != nil {
+		t.Skip("loopback sysfs statistics not available")
+	}
+	collector := stats.NewCollector(10 * time.Millisecond)
+	defer collector.Stop()
+	w := &MainWindow{
+		deps: &MainWindowDeps{
+			VPNController:         adoptedController{&fakeController{state: vpn.StateConnected}},
+			StatsCollector:        collector,
+			InitialConnectedSince: time.Now().Add(-time.Hour),
+		},
+		statsDisplay: &StatsDisplay{}, // updates are only queued, never run here
+	}
+
+	w.showInitialState()
+
+	require.Eventually(t, collector.IsRunning, time.Second, 10*time.Millisecond)
+	durations := make(chan time.Duration, 100)
+	collector.OnStats(func(s stats.NetworkStats) { durations <- s.Duration })
+	select {
+	case d := <-durations:
+		assert.GreaterOrEqual(t, d, time.Hour)
+	case <-time.After(time.Second):
+		t.Fatal("no stats were reported")
+	}
 }

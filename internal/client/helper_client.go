@@ -46,11 +46,13 @@ type HelperClient struct {
 	assignedIP    string
 	interfaceName string
 	// profileID is the profile the daemon reported at the last status handshake.
-	profileID     string
-	onStateChange func(old, new vpn.ConnectionState)
-	onOutput      func(line string)
-	onEvent       func(event *vpn.OutputEvent)
-	onError       func(err error)
+	profileID string
+	// connectedSince is when the daemon's tunnel came up, from the same handshake.
+	connectedSince time.Time
+	onStateChange  func(old, new vpn.ConnectionState)
+	onOutput       func(line string)
+	onEvent        func(event *vpn.OutputEvent)
+	onError        func(err error)
 
 	// writeMu serializes NDJSON writes to prevent interleaved JSON lines
 	writeMu sync.Mutex
@@ -276,6 +278,7 @@ func (c *HelperClient) syncState() error {
 	c.mu.Lock()
 	c.state = vpn.ConnectionState(status.State)
 	c.profileID = status.ConnectedProfileID
+	c.connectedSince = status.ConnectedSince
 	live := !c.state.IsTerminal()
 	if live {
 		c.assignedIP = status.AssignedIP
@@ -299,6 +302,14 @@ func (c *HelperClient) InitialProfileID() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.profileID
+}
+
+// InitialConnectedSince returns when that tunnel came up. It is zero if there was
+// none, or if the daemon does not report the time.
+func (c *HelperClient) InitialConnectedSince() time.Time {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.connectedSince
 }
 
 func (c *HelperClient) sendRequest(ctx context.Context, cmd protocol.Command, params any) (*protocol.Response, error) {

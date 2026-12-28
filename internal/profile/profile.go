@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -230,7 +231,7 @@ func validateHost(host string) error {
 // This prevents GTK rendering issues with malicious Unicode and ensures
 // reasonable field lengths.
 func validateTextInput(value, fieldName string, maxLength int) error {
-	if len(value) > maxLength {
+	if utf8.RuneCountInString(value) > maxLength {
 		return fmt.Errorf("%s is too long (max %d characters)", fieldName, maxLength)
 	}
 

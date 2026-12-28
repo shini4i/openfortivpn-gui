@@ -43,6 +43,8 @@ type MainWindowDeps struct {
 	// InitialProfileID names the profile of a tunnel the helper daemon already
 	// had up when the application started. Empty when there was none.
 	InitialProfileID string
+	// InitialConnectedSince is when that tunnel came up. Zero when it is unknown.
+	InitialConnectedSince time.Time
 	// Ctx is the application-level context for VPN operations.
 	// When cancelled, ongoing VPN connections should be terminated.
 	Ctx context.Context
@@ -63,6 +65,8 @@ type MainWindow struct {
 	statsDisplay  *StatsDisplay
 	connectButton *gtk.Button
 	logDialog     *LogDialog
+	// unreadableProfiles tells the user about profile files missing from the list.
+	unreadableProfiles *unreadableProfilesBanner
 
 	// State
 	selectedProfile *profile.Profile
@@ -225,6 +229,8 @@ func (w *MainWindow) createSidebarPage() *adw.NavigationPage {
 	// Toolbar view for sidebar
 	toolbarView := adw.NewToolbarView()
 	toolbarView.AddTopBar(headerBar)
+	w.unreadableProfiles = newUnreadableProfilesBanner(w)
+	toolbarView.AddTopBar(w.unreadableProfiles.banner)
 	toolbarView.SetContent(w.profileList.Widget())
 
 	// Create navigation page
@@ -421,7 +427,7 @@ func (w *MainWindow) handleStateChange(oldState, newState vpn.ConnectionState) {
 		// to ensure proper cleanup during reconnects and avoid carrying stale baseline data
 		switch newState {
 		case vpn.StateConnected:
-			w.showStats()
+			w.showStats(time.Time{})
 		case vpn.StateDisconnected, vpn.StateFailed:
 			w.statsDisplay.SetVisible(false)
 			w.stopStatsCollector()
@@ -653,12 +659,7 @@ func (w *MainWindow) loadProfiles() {
 		return
 	}
 
-	// Log any partial load errors (corrupted or unreadable profile files)
-	if len(result.Errors) > 0 {
-		for _, listErr := range result.Errors {
-			slog.Warn("Failed to load profile", "profile_id", listErr.ProfileID, "error", listErr.Err)
-		}
-	}
+	w.unreadableProfiles.show(result.Errors)
 
 	w.profileList.SetProfiles(result.Profiles)
 
@@ -908,6 +909,7 @@ func (w *MainWindow) showPasswordDialog(p *profile.Profile) {
 	// Create password entry
 	passwordEntry := adw.NewPasswordEntryRow()
 	passwordEntry.SetTitle("Password")
+	passwordEntry.SetActivatesDefault(true) // Enter activates Connect
 	dialog.SetExtraChild(passwordEntry)
 
 	dialog.AddResponse("cancel", "Cancel")
@@ -1292,7 +1294,7 @@ func (w *MainWindow) showInitialState() {
 		w.statusDisplay.SetAssignedIP(ip)
 	}
 	if w.statsDisplay != nil {
-		w.showStats()
+		w.showStats(w.deps.InitialConnectedSince)
 	}
 }
 
@@ -1377,16 +1379,17 @@ func (w *MainWindow) openBrowser(url string) {
 }
 
 // showStats reveals the traffic statistics of a connected tunnel and starts
-// collecting them. Must run on the GTK main thread.
-func (w *MainWindow) showStats() {
+// collecting them. since is when a tunnel that was already up was established,
+// zero for a new one. Must run on the GTK main thread.
+func (w *MainWindow) showStats(since time.Time) {
 	w.statsDisplay.SetVisible(true)
-	w.startStatsCollector()
+	w.startStatsCollector(since)
 }
 
 // startStatsCollector starts the stats collector for the current VPN interface.
 // It registers callbacks to update the stats display and tray menu.
 // Uses retries because interface detection may still be in progress when StateConnected is reached.
-func (w *MainWindow) startStatsCollector() {
+func (w *MainWindow) startStatsCollector(since time.Time) {
 	if w.deps.StatsCollector == nil {
 		return
 	}
@@ -1406,12 +1409,12 @@ func (w *MainWindow) startStatsCollector() {
 	})
 
 	// Try to start the collector with retries (interface detection is async)
-	go w.startStatsCollectorWithRetry()
+	go w.startStatsCollectorWithRetry(since)
 }
 
 // startStatsCollectorWithRetry attempts to start the stats collector with retries.
 // Interface detection runs asynchronously after StateConnected, so we retry if interface isn't ready.
-func (w *MainWindow) startStatsCollectorWithRetry() {
+func (w *MainWindow) startStatsCollectorWithRetry(since time.Time) {
 	const (
 		maxRetries = 10
 		maxBackoff = 2 * time.Second
@@ -1421,7 +1424,7 @@ func (w *MainWindow) startStatsCollectorWithRetry() {
 	for i := 0; i < maxRetries; i++ {
 		ifaceName := w.deps.VPNController.GetInterface()
 		if ifaceName != "" {
-			if err := w.deps.StatsCollector.Start(ifaceName); err != nil {
+			if err := w.deps.StatsCollector.Start(ifaceName, since); err != nil {
 				slog.Warn("Failed to start stats collector", "interface", ifaceName, "error", err)
 			} else {
 				slog.Debug("Stats collector started", "interface", ifaceName, "attempt", i+1)

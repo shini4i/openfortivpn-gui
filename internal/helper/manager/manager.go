@@ -56,7 +56,8 @@ type Manager struct {
 
 	mu                 sync.RWMutex
 	connectedProfileID string
-	activeClientID     string // client that initiated the current or just failed connection
+	connectedSince     time.Time // when the tunnel came up, zero while it is not
+	activeClientID     string    // client that initiated the current or just failed connection
 }
 
 // NewManager creates a new VPN manager with a default controller.
@@ -333,15 +334,19 @@ func (m *Manager) handleDisconnect(req *protocol.Request) *protocol.Response {
 	return resp
 }
 
+// handleStatus replies with the tunnel's state and assigned IP, the connected
+// profile and when the tunnel came up.
 func (m *Manager) handleStatus(req *protocol.Request) *protocol.Response {
 	m.mu.RLock()
 	profileID := m.connectedProfileID
+	connectedSince := m.connectedSince
 	m.mu.RUnlock()
 
 	result := protocol.StatusResult{
 		State:              string(m.controller.GetState()),
 		AssignedIP:         m.controller.GetAssignedIP(),
 		ConnectedProfileID: profileID,
+		ConnectedSince:     connectedSince,
 	}
 
 	resp, err := protocol.NewSuccessResponse(req.ID, result)
@@ -356,6 +361,7 @@ func (m *Manager) clearActiveConnection() {
 	m.mu.Lock()
 	m.connectedProfileID = ""
 	m.activeClientID = ""
+	m.connectedSince = time.Time{}
 	m.mu.Unlock()
 }
 
@@ -377,6 +383,8 @@ func (m *Manager) sendToActiveClient(event *protocol.Event) {
 	}
 }
 
+// onStateChange broadcasts the state change to every client and updates the
+// tracked connection.
 func (m *Manager) onStateChange(old, new vpn.ConnectionState) {
 	event, err := protocol.NewEvent(protocol.EventStateChange, protocol.StateChangeData{
 		From: string(old),
@@ -391,6 +399,10 @@ func (m *Manager) onStateChange(old, new vpn.ConnectionState) {
 	m.sender.Broadcast(event)
 
 	switch new {
+	case vpn.StateConnected:
+		m.mu.Lock()
+		m.connectedSince = time.Now()
+		m.mu.Unlock()
 	case vpn.StateDisconnected:
 		m.clearActiveConnection()
 	case vpn.StateFailed:
@@ -398,6 +410,7 @@ func (m *Manager) onStateChange(old, new vpn.ConnectionState) {
 		// the failure. The next connection replaces it.
 		m.mu.Lock()
 		m.connectedProfileID = ""
+		m.connectedSince = time.Time{}
 		m.mu.Unlock()
 	}
 }

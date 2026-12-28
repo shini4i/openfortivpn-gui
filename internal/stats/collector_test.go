@@ -55,7 +55,7 @@ func TestCollector_IsRunning_Initial(t *testing.T) {
 func TestCollector_Start_InvalidInterface(t *testing.T) {
 	c := NewCollector(100 * time.Millisecond)
 
-	err := c.Start("nonexistent-interface-12345")
+	err := c.Start("nonexistent-interface-12345", time.Time{})
 	assert.Error(t, err)
 	assert.False(t, c.IsRunning())
 }
@@ -72,7 +72,7 @@ func TestCollector_Start_AlreadyRunning(t *testing.T) {
 	c.stopped = false
 
 	// Should return nil without starting again
-	err := c.Start("test0")
+	err := c.Start("test0", time.Time{})
 	assert.NoError(t, err)
 }
 
@@ -88,7 +88,7 @@ func TestCollector_Start_RestartWithDifferentInterface(t *testing.T) {
 
 	// Start with a different interface - this will fail because interface doesn't exist,
 	// but the restart logic should still close the old stopChan
-	_ = c.Start("new-interface-12345")
+	_ = c.Start("new-interface-12345", time.Time{})
 
 	// Verify old stopChan was closed (signaling old goroutine to stop)
 	select {
@@ -392,7 +392,7 @@ func TestCollector_ConcurrentStartStop(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			// This will fail because interface doesn't exist, but should not panic
-			_ = c.Start("dummy-iface")
+			_ = c.Start("dummy-iface", time.Time{})
 		}()
 		go func() {
 			defer wg.Done()
@@ -428,4 +428,34 @@ func TestNetworkStats_Fields(t *testing.T) {
 	assert.Equal(t, uint64(400), stats.SessionTxBytes)
 	assert.Equal(t, time.Hour, stats.Duration)
 	assert.Equal(t, now, stats.Timestamp)
+}
+
+// A tunnel that was already up when the app started keeps its session totals.
+func TestCollector_Start_SessionStart(t *testing.T) {
+	if _, err := os.Stat("/sys/class/net/lo/statistics/rx_bytes"); err != nil {
+		t.Skip("loopback sysfs statistics not available")
+	}
+	since := time.Now().Add(-time.Hour)
+
+	t.Run("existing tunnel", func(t *testing.T) {
+		c := NewCollector(time.Hour)
+		assert.NoError(t, c.Start("lo", since))
+		defer c.Stop()
+
+		c.mu.RLock()
+		defer c.mu.RUnlock()
+		assert.Equal(t, since, c.startTime)
+		assert.Zero(t, c.baselineRx, "the interface has counted from zero since the tunnel came up")
+		assert.Zero(t, c.baselineTx)
+	})
+
+	t.Run("new tunnel", func(t *testing.T) {
+		c := NewCollector(time.Hour)
+		assert.NoError(t, c.Start("lo", time.Time{}))
+		defer c.Stop()
+
+		c.mu.RLock()
+		defer c.mu.RUnlock()
+		assert.WithinDuration(t, time.Now(), c.startTime, time.Minute)
+	})
 }

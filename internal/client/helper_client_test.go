@@ -28,11 +28,12 @@ type fakeDaemon struct {
 	path        string
 	connectArgs chan protocol.ConnectParams
 
-	// state, assignedIP and profileID are what the status handshake reports, letting a
+	// state, assignedIP, profileID and since are what the status handshake reports, letting a
 	// test start its client from an already-connected daemon.
 	state      vpn.ConnectionState
 	assignedIP string
 	profileID  string
+	since      time.Time
 
 	// otpArgs receives the parameters of each submit_otp request; rejectOTP,
 	// guarded by mu, makes the daemon answer them with an error.
@@ -113,6 +114,7 @@ func startFakeDaemon(t *testing.T, state vpn.ConnectionState, assignedIP string)
 					State:              string(d.state),
 					AssignedIP:         d.assignedIP,
 					ConnectedProfileID: d.profileID,
+					ConnectedSince:     d.since,
 				})
 			case protocol.CommandConnect:
 				var params protocol.ConnectParams
@@ -513,10 +515,12 @@ func TestHelperClient_SubmitOTP_ReturnsDaemonError(t *testing.T) {
 func TestHelperClient_ReportsProfileOfExistingTunnel(t *testing.T) {
 	daemon := startFakeDaemon(t, vpn.StateConnected, "10.0.0.2")
 	daemon.profileID = "550e8400-e29b-41d4-a716-446655440000"
+	daemon.since = time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
 
 	client, err := NewHelperClientWithPath(daemon.path)
 	require.NoError(t, err)
 	defer func() { _ = client.Close() }()
 
 	assert.Equal(t, daemon.profileID, client.InitialProfileID())
+	assert.Equal(t, daemon.since, client.InitialConnectedSince())
 }
